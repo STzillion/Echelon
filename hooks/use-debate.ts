@@ -35,6 +35,13 @@ export type DebateRecord = {
   opponent?: DebateUser | null;
 };
 
+export type roundSegmentIdentifier = {
+  debateId: string;
+  roundNumber: number;
+  replyTargetId: string;
+  side: 'root' | 'challenger';
+};
+
 export type InlineDebateSegment = DebateSegment & {
   speaker?: DebateUser;
 };
