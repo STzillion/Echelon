@@ -11,6 +11,7 @@ import { router, useFocusEffect } from 'expo-router';
 import { EyeIcon, Heart, MessageCircle, Repeat, Swords, VoteIcon } from 'lucide-react-native';
 import React from 'react';
 import {
+  Alert,
   Image,
   NativeScrollEvent,
   NativeSyntheticEvent,
@@ -349,13 +350,23 @@ const RemoveRepost = async (orig: Post) => {
       }
       const { error: postError } = await supabase.from('Post').insert({
         id: Crypto.randomUUID(),
-        user_id: comment.speaker_id,
+        user_id: currentUser.id,
         text: comment.text,
         file: comment.file,
         repost_user_id: currentUser.id,
         source_comment_id: comment.id,
       });
-      if (postError) console.error('Error creating comment repost post:', postError);
+      if (postError) {
+        console.error('Error creating comment repost post:', postError);
+        const { error: rollbackError } = await supabase
+          .from('Repost')
+          .delete()
+          .eq('user_id', currentUser.id)
+          .eq('comment_id', comment.id);
+        if (rollbackError) console.error('Error rolling back comment repost:', rollbackError);
+        Alert.alert('Repost failed', 'Could not add this comment repost to the home feed.');
+        return;
+      }
     }
     await loadFeedData(true);
   };
@@ -614,11 +625,14 @@ const RemoveRepost = async (orig: Post) => {
           );
           const isOwnPost = Boolean(currentUser?.id && (originalPost?.user_id === currentUser.id || post.user_id === currentUser.id));
           const canDebate = isSelectedAsDebate && !isOwnPost && !hasExistingDebate;
-          const imageUrl = `${process.env.EXPO_PUBLIC_SUPABASE_URL}/storage/v1/object/public/files/${displayPost.user?.id}/${displayPost.user?.avatar}`;
           const isCommentRepost = Boolean(displayPost.source_comment_id);
           const sourceComment = isCommentRepost
             ? commentContext.comments.find((comment) => comment.id === displayPost.source_comment_id)
             : undefined;
+          const postAuthor = isCommentRepost
+            ? sourceComment?.speaker ?? displayPost.user
+            : displayPost.user;
+          const imageUrl = `${process.env.EXPO_PUBLIC_SUPABASE_URL}/storage/v1/object/public/files/${postAuthor?.id}/${postAuthor?.avatar}`;
           const commentLiked = Boolean(sourceComment?.likes?.some((like: { user_id: string }) => like.user_id === currentUser?.id));
           const commentReposted = Boolean(sourceComment?.reposts?.some((repost: { user_id: string }) => repost.user_id === currentUser?.id));
           const commentReplyCount = sourceComment
@@ -646,7 +660,7 @@ const RemoveRepost = async (orig: Post) => {
           return (
           <React.Fragment key={post.id}>
             <View style={styles.postCard}>
-              {displayPost.user?.avatar ? (
+              {postAuthor?.avatar ? (
                 <Image
                   source={{ uri: imageUrl }}
                   style={styles.avatar}
@@ -654,7 +668,7 @@ const RemoveRepost = async (orig: Post) => {
                 />
               ) : (
                 <View style={styles.grayCircleAvatar}>
-                  <Text style={styles.grayCircleText}>{displayPost.user?.username?.[0]?.toUpperCase() || '?'}</Text>
+                  <Text style={styles.grayCircleText}>{postAuthor?.username?.[0]?.toUpperCase() || '?'}</Text>
                 </View>
               )}
               <View style={styles.postContent}>
@@ -678,11 +692,11 @@ const RemoveRepost = async (orig: Post) => {
                 )}
                 <Pressable onPress = {() => router.push(
                   {pathname: `/user`, 
-                  params: { userId: displayPost.user_id }
+                  params: { userId: postAuthor?.id ?? displayPost.user_id }
                   })}>
 
                   <View style={{ flexDirection: 'row', alignItems: 'center', marginBottom: 2 }}>
-                    <Text style={styles.usernameNoMargin}>{displayPost.user?.username || (user as any)?.username}</Text>
+                    <Text style={styles.usernameNoMargin}>{postAuthor?.username || (user as any)?.username}</Text>
                     <Text style={{ fontSize: 12, color: '#888', marginLeft: 4 }}>
                       {timeAgo(displayPost.created_at)}
                     </Text>
@@ -740,13 +754,13 @@ const RemoveRepost = async (orig: Post) => {
                       (sourceComment?.file ?? displayPost.file).endsWith('.mp4') ? (
                         <View style={styles.commentCardMedia}>
                           <PostVideo
-                            uri={`${Image_Url}${displayPost.user_id}/${sourceComment?.file ?? displayPost.file}`}
+                            uri={`${Image_Url}${commentSpeaker?.id ?? displayPost.user_id}/${sourceComment?.file ?? displayPost.file}`}
                             isVisible
                           />
                         </View>
                       ) : (
                         <Image
-                          source={{ uri: `${Image_Url}${displayPost.user_id}/${sourceComment?.file ?? displayPost.file}` }}
+                          source={{ uri: `${Image_Url}${commentSpeaker?.id ?? displayPost.user_id}/${sourceComment?.file ?? displayPost.file}` }}
                           style={styles.commentCardImage}
                           resizeMode="contain"
                         />
