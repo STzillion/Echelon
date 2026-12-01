@@ -117,20 +117,33 @@ type ThreadScrollRequest = {
   offset?: number;
 };
 
+type DebateThreadComment = CommentItem & {
+  round_number: number;
+};
+
+type DebateReplyContext = {
+  target: CommentItem;
+  isRoot: boolean;
+  onPress: () => void;
+};
+
 function CommentDebateSection({
   targetComment,
   width,
   comments,
   renderComment,
+  onPressRootComment,
 }: {
   targetComment: CommentItem;
   width: number;
-  comments: CommentItem[];
+  comments: DebateThreadComment[];
   renderComment: (
-    comment: CommentItem,
+    comment: DebateThreadComment,
     referenceComment: CommentItem,
     isActive: boolean,
+    replyContext: DebateReplyContext,
   ) => ReactNode;
+  onPressRootComment: (commentId: string) => void;
 }) {
   const [activeIndex, setActiveIndex] = useState(0);
   const [scrollRequest, setScrollRequest] = useState<ThreadScrollRequest>();
@@ -152,6 +165,41 @@ function CommentDebateSection({
     setActiveIndex(Math.max(0, Math.min(index, comments.length - 1)));
   };
 
+  const renderCommentAtIndex = (index: number) => {
+    const comment = comments[index];
+    let replyTargetIndex = -1;
+
+    comments.forEach((candidate, candidateIndex) => {
+      if (
+        candidate.round_number < comment.round_number &&
+        (replyTargetIndex < 0 ||
+          candidate.round_number > comments[replyTargetIndex].round_number)
+      ) {
+        replyTargetIndex = candidateIndex;
+      }
+    });
+
+    const isRootReply = replyTargetIndex < 0;
+    const replyTarget = isRootReply ? targetComment : comments[replyTargetIndex];
+
+    return renderComment(
+      comment,
+      targetComment,
+      activeIndex === index,
+      {
+        target: replyTarget,
+        isRoot: isRootReply,
+        onPress: () => {
+          if (isRootReply) {
+            onPressRootComment(targetComment.id);
+          } else {
+            goToPage(replyTargetIndex);
+          }
+        },
+      }
+    );
+  };
+
   return (
     <View style={styles.commentDebateSection}>
       <View style={[styles.commentDivider, styles.debateDivider]} />
@@ -162,7 +210,7 @@ function CommentDebateSection({
           slideCount={comments.length}
           request={scrollRequest}
           onLayout={() => {}}
-          renderItem={(item, index) => renderComment(item, targetComment, activeIndex === index)}
+          renderItem={(_item, index) => renderCommentAtIndex(index)}
           onScrollPositionChange={(offset) => {
             const index = Math.max(0, Math.min(Math.round(offset / carouselWidth), comments.length - 1));
             setActiveIndex(index);
@@ -172,7 +220,7 @@ function CommentDebateSection({
           {webWindowStart > 0 ? <View style={{ width: webWindowStart * carouselWidth }} /> : null}
           {comments.slice(webWindowStart, webWindowEnd).map((comment, index) => (
             <Fragment key={comment.id}>
-              {renderComment(comment, targetComment, activeIndex === webWindowStart + index)}
+              {renderCommentAtIndex(webWindowStart + index)}
             </Fragment>
           ))}
         </CommentThreadScroller>
@@ -1116,6 +1164,7 @@ export default function MainDebateScreen() {
     isActive: boolean,
     onDebateReply?: (() => void) | null,
     referenceComment?: CommentItem,
+    debateReplyContext?: DebateReplyContext,
   ) => {
     const isDebateComment = Boolean(referenceComment);
     const isCommentLiked = comment.likes?.some((like) => like.user_id === currentUser?.id);
@@ -1165,7 +1214,24 @@ export default function MainDebateScreen() {
             </View>
           </View>
 
-          {referenceComment ? (
+          {debateReplyContext ? (
+            <Pressable
+              style={styles.commentReplyContext}
+              onPress={debateReplyContext.onPress}
+              accessibilityRole="button"
+              accessibilityLabel={`${debateReplyContext.isRoot ? 'Go to debated comment' : 'Go to previous debate segment'} by ${debateReplyContext.target.speaker?.username || 'user'}`}
+            >
+              <Text style={styles.commentReplyAttribution}>
+                {`${debateReplyContext.isRoot ? 'Debating' : 'Debate reply to'} @${debateReplyContext.target.speaker?.username || 'user'}`}
+              </Text>
+              <Text
+                style={[styles.commentReplyExcerpt, Platform.OS === 'web' && styles.webCommentReplyExcerpt]}
+                numberOfLines={2}
+              >
+                {debateReplyContext.target.text || (debateReplyContext.target.file?.endsWith('.mp4') ? 'Video' : debateReplyContext.target.file ? 'Photo' : debateReplyContext.isRoot ? 'View comment' : 'View debate response')}
+              </Text>
+            </Pressable>
+          ) : referenceComment ? (
             <Pressable
               style={styles.commentReplyContext}
               onPress={() => void navigateToThreadComment(threadRootId, referenceComment.id)}
@@ -2045,7 +2111,7 @@ export default function MainDebateScreen() {
                         {threadComments.map((threadComment) => {
                           const commentDebate = commentDebates[threadComment.id];
                           if (!commentDebate || collapsedCommentDebates[threadComment.id]) return null;
-                          const debateComments: CommentItem[] = commentDebate.segments.map((segment) => ({
+                          const debateComments: DebateThreadComment[] = commentDebate.segments.map((segment) => ({
                             id: segment.id,
                             post_id: rootPost?.id ?? '',
                             speaker_id: segment.speaker_id,
@@ -2058,6 +2124,7 @@ export default function MainDebateScreen() {
                             speaker: segment.speaker as User | undefined,
                             likes: [],
                             reposts: [],
+                            round_number: segment.round_number,
                           }));
                           const lastDebateSegment = commentDebate.segments[commentDebate.segments.length - 1];
                           const nextDebateSpeakerId = !lastDebateSegment
@@ -2078,7 +2145,10 @@ export default function MainDebateScreen() {
                               targetComment={threadComment}
                               width={threadSlideWidth}
                               comments={debateComments}
-                              renderComment={(debateComment, referenceComment, isActive) => renderThreadCommentCard(
+                              onPressRootComment={(targetCommentId) => {
+                                void navigateToThreadComment(comment.id, targetCommentId);
+                              }}
+                              renderComment={(debateComment, referenceComment, isActive, replyContext) => renderThreadCommentCard(
                                 debateComment,
                                 comment.id,
                                 isActive,
@@ -2093,7 +2163,8 @@ export default function MainDebateScreen() {
                                       requestAnimationFrame(() => newCommentInputRef.current?.focus());
                                     }
                                   : null,
-                                referenceComment
+                                referenceComment,
+                                replyContext
                               )}
                             />
                           );
