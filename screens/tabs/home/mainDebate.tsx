@@ -820,6 +820,10 @@ export default function MainDebateScreen() {
       const currentSide = currentUser.id === opUser.id ? 'root' : 'challenger';
       if (!rootId || !debateDbId) throw new Error('This debate is no longer available.');
 
+      const nextRoundNumber = Math.max(
+        1,
+        ...exchanges.map((exchange) => exchange.roundNumber)
+      ) + 1;
       await submitSegment({
         debateId: debateDbId,
         postId: rootId,
@@ -827,7 +831,7 @@ export default function MainDebateScreen() {
         text: replyText.trim(),
         file: mediaFilename,
         side: currentSide,
-        roundNumber: exchanges.length + 1,
+        roundNumber: nextRoundNumber,
       });
 
       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);

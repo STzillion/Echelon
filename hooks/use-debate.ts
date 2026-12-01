@@ -323,6 +323,10 @@ export const useCommentDebates = (commentIds: string[]) => {
     }
 
     const side = input.currentUserId === input.debate.challenger_id ? 'challenger' : 'root';
+    const nextRoundNumber = Math.max(
+      1,
+      ...input.debate.segments.map((segment) => segment.round_number)
+    ) + 1;
     const { data, error: segmentError } = await supabase
       .from('DebateSegment')
       .insert({
@@ -333,7 +337,7 @@ export const useCommentDebates = (commentIds: string[]) => {
         text: input.text,
         file: input.mediaFilename,
         side,
-        round_number: input.debate.segments.length + 2,
+        round_number: nextRoundNumber,
       })
       .select('*, speaker:User!speaker_id(id,username,avatar)')
       .single();
