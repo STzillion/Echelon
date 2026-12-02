@@ -79,7 +79,7 @@ export default () => {
   const pickVideo = async () => {
     const { data: { user } } = await supabase.auth.getUser();
     const result = await ImagePicker.launchImageLibraryAsync({
-      mediaTypes: ImagePicker.MediaTypeOptions.All,
+      mediaTypes: ['videos'],
       allowsEditing: false,
       quality: 1,
     });
@@ -106,7 +106,13 @@ export default () => {
       setVideo(videoUri);
       setIsUploading(true);
 
-      const uploadVideo = await uploadFile(userId, videoUri, 'video/mp4', VideogeneratedName);
+      const uploadVideo = await uploadFile(
+        userId,
+        videoUri,
+        'video/mp4',
+        VideogeneratedName,
+        result.assets[0].fileSize
+      );
 
       setIsUploading(false);
 
@@ -122,7 +128,7 @@ export default () => {
   const addphoto = async () => {
     const { data: { user } } = await supabase.auth.getUser();
     const result = await ImagePicker.launchImageLibraryAsync({
-      mediaTypes: ImagePicker.MediaTypeOptions.All,
+      mediaTypes: ['images'],
       allowsEditing: true,
       aspect: [4, 3],
       quality: 1,
@@ -149,7 +155,8 @@ export default () => {
         userId,
         uri,
         type,
-        generatedName
+        generatedName,
+        result.assets[0].fileSize
       );
 
 
