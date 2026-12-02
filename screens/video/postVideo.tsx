@@ -83,10 +83,13 @@ const styles = createCompactStyleSheet({
     width: '100%',
     height: 300,
     position: 'relative',
+    borderRadius: 12,
+    overflow: 'hidden',
   },
   video: {
     width: '100%',
     height: '100%',
+    borderRadius: 12,
   },
   muteButton: {
     position: 'absolute',

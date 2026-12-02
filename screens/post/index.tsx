@@ -15,7 +15,7 @@ import { router, useLocalSearchParams } from 'expo-router';
 import { useVideoPlayer, VideoView } from 'expo-video';
 import { Camera, Hash, Images, VideoIcon, X } from 'lucide-react-native';
 import React, { useState } from 'react';
-import { Alert, Image, Keyboard, KeyboardAvoidingView, Platform, TouchableWithoutFeedback, View, } from 'react-native';
+import { Alert, Image, Keyboard, KeyboardAvoidingView, Modal, Platform, TouchableWithoutFeedback, View, } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { createCompactStyleSheet } from '@/lib/compact-ui';
 import Input from './input';
@@ -43,6 +43,7 @@ export default () => {
   const [VideoFilename, setVideoFilename] = useState<string | null>(null); 
   const [isUploading, setIsUploading] = useState(false);
   const [isDebate, setIsDebate] = useState(false);
+  const [showPostTypeSelection, setShowPostTypeSelection] = useState(false);
   const { cameraPhotoUri } = useLocalSearchParams<{ cameraPhotoUri?: string }>();
   const [video, setVideo] = useState<string | null>(null);
   const regex = /(#\w+)|(@\w+)|([^#@]+)/g;
@@ -270,6 +271,11 @@ export default () => {
   const handlePostTypeSelection = () => {
     if (isDisabled || isUploading) return;
 
+    if (Platform.OS === 'web') {
+      setShowPostTypeSelection(true);
+      return;
+    }
+
     Alert.alert(
       'Post type',
       'Do you want to post a debate or a regular post?',
@@ -288,6 +294,11 @@ export default () => {
         },
       ]
     );
+  };
+
+  const choosePostType = (type: boolean) => {
+    setShowPostTypeSelection(false);
+    void submitPost(type);
   };
 
   const icons = [Images, Camera, VideoIcon, Hash];
@@ -416,6 +427,42 @@ export default () => {
         </DismissKeyboard>
       </KeyboardAvoidingView>
       </SafeAreaView>
+      <Modal
+        transparent
+        animationType="fade"
+        visible={showPostTypeSelection}
+        onRequestClose={() => setShowPostTypeSelection(false)}
+      >
+        <View style={styles.postTypeModalBackdrop}>
+          <View style={styles.postTypeModal}>
+            <Text style={styles.postTypeTitle}>Post type</Text>
+            <Text style={styles.postTypeDescription}>
+              Do you want to post a debate or a regular post?
+            </Text>
+            <Pressable
+              onPress={() => choosePostType(false)}
+              style={styles.postTypeOption}
+              accessibilityRole="button"
+            >
+              <Text style={styles.postTypeOptionText}>Regular post</Text>
+            </Pressable>
+            <Pressable
+              onPress={() => choosePostType(true)}
+              style={styles.postTypeOption}
+              accessibilityRole="button"
+            >
+              <Text style={styles.postTypeOptionText}>Debate</Text>
+            </Pressable>
+            <Pressable
+              onPress={() => setShowPostTypeSelection(false)}
+              style={styles.postTypeCancel}
+              accessibilityRole="button"
+            >
+              <Text style={styles.postTypeCancelText}>Cancel</Text>
+            </Pressable>
+          </View>
+        </View>
+      </Modal>
     </View>
   );
 }
@@ -441,6 +488,57 @@ const styles = createCompactStyleSheet({
     overflow: 'hidden',
     borderWidth: 1,
     borderColor: 'rgba(255, 255, 255, 0.08)',
+  },
+  postTypeModalBackdrop: {
+    flex: 1,
+    justifyContent: 'center',
+    alignItems: 'center',
+    padding: 24,
+    backgroundColor: 'rgba(0, 0, 0, 0.72)',
+  },
+  postTypeModal: {
+    width: '100%',
+    maxWidth: 360,
+    padding: 20,
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: '#333',
+    backgroundColor: '#181818',
+  },
+  postTypeTitle: {
+    color: '#fff',
+    fontSize: 18,
+    fontWeight: '700',
+  },
+  postTypeDescription: {
+    color: '#a1a1aa',
+    fontSize: 14,
+    lineHeight: 20,
+    marginTop: 6,
+    marginBottom: 16,
+  },
+  postTypeOption: {
+    minHeight: 48,
+    justifyContent: 'center',
+    paddingHorizontal: 12,
+    borderRadius: 10,
+    backgroundColor: '#222',
+    marginTop: 8,
+  },
+  postTypeOptionText: {
+    color: '#fff',
+    fontSize: 15,
+    fontWeight: '600',
+  },
+  postTypeCancel: {
+    alignItems: 'center',
+    paddingVertical: 12,
+    marginTop: 4,
+  },
+  postTypeCancelText: {
+    color: '#a1a1aa',
+    fontSize: 14,
+    fontWeight: '600',
   },
 
   headerRow: {
