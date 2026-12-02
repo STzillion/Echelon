@@ -93,7 +93,7 @@ export default function HomeScreen() {
      }
 
      const { data, error } = await supabase
-       .from('Follow')
+       .from('Followers')
        .select('user_id')
        .eq('follower_id', currentUser.id);
 
@@ -133,14 +133,14 @@ const toggleFollow = async (targetUserId: string) => {
   });
 };
 
- // Function to follow a user by inserting a record into the Follow table in Supabase
+ // Function to follow a user by inserting a record into the Followers table in Supabase
  const followUser = async (userId: string) => {
     if (!currentUser?.id) {
       console.error('Cannot follow user: sign in required.');
       return false;
     }
 
-    const { error } = await supabase.from('Follow').insert({
+    const { error } = await supabase.from('Followers').insert({
       user_id: userId,
       follower_id: currentUser.id,
     });
@@ -162,7 +162,7 @@ const toggleFollow = async (targetUserId: string) => {
     }
 
     const { error } = await supabase
-      .from('Follow')
+      .from('Followers')
       .delete()
       .eq('user_id', userId)
       .eq('follower_id', currentUser.id);
@@ -344,28 +344,56 @@ const RemoveRepost = async (orig: Post) => {
         comment_id: comment.id,
         post_text: comment.text || '',
       });
-      if (error) {
+      const repostAlreadyExists = error?.code === '23505'
+        && error.message.includes('Repost_user_id_comment_id_key');
+      if (error && !repostAlreadyExists) {
         console.error('Error reposting comment:', error);
         return;
       }
-      const { error: postError } = await supabase.from('Post').insert({
-        id: Crypto.randomUUID(),
-        user_id: currentUser.id,
-        text: comment.text,
-        file: comment.file,
-        repost_user_id: currentUser.id,
-        source_comment_id: comment.id,
-      });
-      if (postError) {
-        console.error('Error creating comment repost post:', postError);
-        const { error: rollbackError } = await supabase
-          .from('Repost')
-          .delete()
-          .eq('user_id', currentUser.id)
-          .eq('comment_id', comment.id);
-        if (rollbackError) console.error('Error rolling back comment repost:', rollbackError);
-        Alert.alert('Repost failed', 'Could not add this comment repost to the home feed.');
+
+      const { data: existingFeedPost, error: lookupError } = await supabase
+        .from('Post')
+        .select('id')
+        .eq('source_comment_id', comment.id)
+        .eq('repost_user_id', currentUser.id)
+        .limit(1)
+        .maybeSingle();
+      if (lookupError) {
+        console.error('Error checking comment repost feed post:', lookupError);
+        if (!repostAlreadyExists) {
+          const { error: rollbackError } = await supabase
+            .from('Repost')
+            .delete()
+            .eq('user_id', currentUser.id)
+            .eq('comment_id', comment.id);
+          if (rollbackError) console.error('Error rolling back comment repost:', rollbackError);
+        }
+        Alert.alert('Repost failed', 'Could not verify this comment repost in the home feed.');
         return;
+      }
+
+      if (!existingFeedPost) {
+        const { error: postError } = await supabase.from('Post').insert({
+          id: Crypto.randomUUID(),
+          user_id: currentUser.id,
+          text: comment.text,
+          file: comment.file,
+          repost_user_id: currentUser.id,
+          source_comment_id: comment.id,
+        });
+        if (postError) {
+          console.error('Error creating comment repost post:', postError);
+          if (!repostAlreadyExists) {
+            const { error: rollbackError } = await supabase
+              .from('Repost')
+              .delete()
+              .eq('user_id', currentUser.id)
+              .eq('comment_id', comment.id);
+            if (rollbackError) console.error('Error rolling back comment repost:', rollbackError);
+          }
+          Alert.alert('Repost failed', 'Could not add this comment repost to the home feed.');
+          return;
+        }
       }
     }
     await loadFeedData(true);

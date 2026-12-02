@@ -925,17 +925,61 @@ export default function MainDebateScreen() {
     else await refetchComments();
   };
 
+  const setCommentReposted = (commentId: string, userId: string, reposted: boolean) => {
+    updateComment(commentId, (current) => {
+      const currentReposts = current.reposts ?? [];
+      const alreadyReposted = currentReposts.some((item) => item.user_id === userId);
+      if (reposted === alreadyReposted) return current;
+
+      return {
+        ...current,
+        reposts: reposted
+          ? [...currentReposts, { user_id: userId }]
+          : currentReposts.filter((item) => item.user_id !== userId),
+      };
+    });
+  };
+
   const addCommentRepost = async (comment: CommentItem) => {
     if (!currentUser?.id) return;
+    setCommentReposted(comment.id, currentUser.id, true);
     const { error } = await supabase.from('Repost').insert({
       id: Crypto.randomUUID(),
       user_id: currentUser.id,
       comment_id: comment.id,
       post_text: comment.text || '',
     });
-    if (error) console.error('Error reposting comment:', error);
-    else {
-      // The Post carries the comment's content so it can render in the home feed
+    const repostAlreadyExists = error?.code === '23505'
+      && error.message.includes('Repost_user_id_comment_id_key');
+    if (error && !repostAlreadyExists) {
+      setCommentReposted(comment.id, currentUser.id, false);
+      console.error('Error reposting comment:', error);
+      return;
+    }
+
+    const { data: existingFeedPost, error: lookupError } = await supabase
+      .from('Post')
+      .select('id')
+      .eq('source_comment_id', comment.id)
+      .eq('repost_user_id', currentUser.id)
+      .limit(1)
+      .maybeSingle();
+    if (lookupError) {
+      console.error('Error checking comment repost feed post:', lookupError);
+      if (!repostAlreadyExists) {
+        const { error: rollbackError } = await supabase
+          .from('Repost')
+          .delete()
+          .eq('user_id', currentUser.id)
+          .eq('comment_id', comment.id);
+        if (rollbackError) console.error('Error rolling back comment repost:', rollbackError);
+        else setCommentReposted(comment.id, currentUser.id, false);
+      }
+      Alert.alert('Repost failed', 'Could not verify this comment repost in the home feed.');
+      return;
+    }
+
+    if (!existingFeedPost) {
       const { error: postError } = await supabase.from('Post').insert({
         id: Crypto.randomUUID(),
         user_id: currentUser.id,
@@ -946,27 +990,33 @@ export default function MainDebateScreen() {
       });
       if (postError) {
         console.error('Error creating comment repost post:', postError);
-        const { error: rollbackError } = await supabase
-          .from('Repost')
-          .delete()
-          .eq('user_id', currentUser.id)
-          .eq('comment_id', comment.id);
-        if (rollbackError) console.error('Error rolling back comment repost:', rollbackError);
+        if (!repostAlreadyExists) {
+          const { error: rollbackError } = await supabase
+            .from('Repost')
+            .delete()
+            .eq('user_id', currentUser.id)
+            .eq('comment_id', comment.id);
+          if (rollbackError) console.error('Error rolling back comment repost:', rollbackError);
+          else setCommentReposted(comment.id, currentUser.id, false);
+        }
         Alert.alert('Repost failed', 'Could not add this comment repost to the home feed.');
       }
-      await refetchComments();
     }
+    await refetchComments();
   };
 
   const removeCommentRepost = async (comment: CommentItem) => {
     if (!currentUser?.id) return;
+    setCommentReposted(comment.id, currentUser.id, false);
     const { error } = await supabase
       .from('Repost')
       .delete()
       .eq('user_id', currentUser.id)
       .eq('comment_id', comment.id);
-    if (error) console.error('Error removing repost:', error);
-    else {
+    if (error) {
+      setCommentReposted(comment.id, currentUser.id, true);
+      console.error('Error removing repost:', error);
+    } else {
       const { error: postError } = await supabase
         .from('Post')
         .delete()
