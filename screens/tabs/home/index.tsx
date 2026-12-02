@@ -7,19 +7,23 @@ import { useAuth } from '@/providers/AuthProvider';
 import { Post, usedPosts } from '@/providers/PostsProvider';
 import * as Crypto from 'expo-crypto';
 import * as Haptics from 'expo-haptics';
-import { router, useFocusEffect } from 'expo-router';
-import { EyeIcon, Heart, MessageCircle, Repeat, Swords, VoteIcon } from 'lucide-react-native';
+import { useFocusEffect, useRouter } from 'expo-router';
+import { Heart, MessageCircle, Repeat, Swords } from 'lucide-react-native';
 import React from 'react';
 import {
   Alert,
   Image,
+  ImageStyle,
   NativeScrollEvent,
   NativeSyntheticEvent,
   Platform,
   Pressable,
   RefreshControl,
   ScrollView,
+  StyleProp,
+  TextStyle,
   View,
+  ViewStyle,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { PostVideo } from '../../video/postVideo';
@@ -49,8 +53,49 @@ function timeAgo(dateString: string) {
   return `${diffYear}y`;
 }
 
+type AvatarProfile = {
+  id?: string | null;
+  username?: string | null;
+  avatar?: string | null;
+};
+
+function ProfileAvatar({
+  profile,
+  imageStyle,
+  fallbackStyle,
+  letterStyle,
+}: {
+  profile?: AvatarProfile | null;
+  imageStyle: StyleProp<ImageStyle>;
+  fallbackStyle: StyleProp<ViewStyle>;
+  letterStyle: StyleProp<TextStyle>;
+}) {
+  const [failedUrl, setFailedUrl] = React.useState<string | null>(null);
+  const avatarFile = profile?.avatar?.trim();
+  const avatarUrl = profile?.id && avatarFile
+    ? `${process.env.EXPO_PUBLIC_SUPABASE_URL}/storage/v1/object/public/files/${profile.id}/${avatarFile}`
+    : null;
+
+  if (avatarUrl && failedUrl !== avatarUrl) {
+    return (
+      <Image
+        source={{ uri: avatarUrl }}
+        style={imageStyle}
+        onError={() => setFailedUrl(avatarUrl)}
+      />
+    );
+  }
+
+  return (
+    <View style={fallbackStyle}>
+      <Text style={letterStyle}>{profile?.username?.trim()?.[0]?.toUpperCase() || '?'}</Text>
+    </View>
+  );
+}
+
 
 export default function HomeScreen() {
+  const router = useRouter();
   const { user } = useAuth();
   const currentUser = user as any;
   const { posts, refetch } = usedPosts();
@@ -660,7 +705,6 @@ const RemoveRepost = async (orig: Post) => {
           const postAuthor = isCommentRepost
             ? sourceComment?.speaker ?? displayPost.user
             : displayPost.user;
-          const imageUrl = `${process.env.EXPO_PUBLIC_SUPABASE_URL}/storage/v1/object/public/files/${postAuthor?.id}/${postAuthor?.avatar}`;
           const commentLiked = Boolean(sourceComment?.likes?.some((like: { user_id: string }) => like.user_id === currentUser?.id));
           const commentReposted = Boolean(sourceComment?.reposts?.some((repost: { user_id: string }) => repost.user_id === currentUser?.id));
           const commentReplyCount = sourceComment
@@ -674,9 +718,6 @@ const RemoveRepost = async (orig: Post) => {
           const repostTotal = isCommentRepost ? (sourceComment?.reposts?.length ?? 0) : repostCount;
           const replyTotal = isCommentRepost ? commentReplyCount : (originalPost?.comments?.length ?? 0);
           const commentSpeaker = sourceComment?.speaker ?? displayPost.user;
-          const commentAvatarUrl = commentSpeaker?.avatar
-            ? `${process.env.EXPO_PUBLIC_SUPABASE_URL}/storage/v1/object/public/files/${commentSpeaker.id}/${commentSpeaker.avatar}`
-            : null;
           const commentChain = displayPost.source_comment_id ? getCommentChain(displayPost.source_comment_id) : [];
           const openPost = () => router.push({
             pathname: '/mainDebate',
@@ -688,17 +729,12 @@ const RemoveRepost = async (orig: Post) => {
           return (
           <React.Fragment key={post.id}>
             <View style={styles.postCard}>
-              {postAuthor?.avatar ? (
-                <Image
-                  source={{ uri: imageUrl }}
-                  style={styles.avatar}
-                  onError={(e) => console.log('Avatar load failed:', imageUrl, e.nativeEvent)}
-                />
-              ) : (
-                <View style={styles.grayCircleAvatar}>
-                  <Text style={styles.grayCircleText}>{postAuthor?.username?.[0]?.toUpperCase() || '?'}</Text>
-                </View>
-              )}
+              <ProfileAvatar
+                profile={postAuthor}
+                imageStyle={styles.avatar}
+                fallbackStyle={styles.grayCircleAvatar}
+                letterStyle={styles.grayCircleText}
+              />
               <View style={styles.postContent}>
                 {/* if this post is a repost, show who reposted it */}
                 
@@ -739,15 +775,12 @@ const RemoveRepost = async (orig: Post) => {
                 {isCommentRepost ? (
                   <View style={[styles.commentCard, Platform.OS === 'web' && styles.webCommentCard]}>
                     <View style={styles.commentCardAuthor}>
-                      {commentAvatarUrl ? (
-                        <Image source={{ uri: commentAvatarUrl }} style={styles.commentCardAvatar} />
-                      ) : (
-                        <View style={[styles.commentCardAvatar, styles.commentCardGrayAvatar]}>
-                          <Text style={styles.commentCardGrayAvatarText}>
-                            {commentSpeaker?.username?.[0]?.toUpperCase() || '?'}
-                          </Text>
-                        </View>
-                      )}
+                      <ProfileAvatar
+                        profile={commentSpeaker}
+                        imageStyle={styles.commentCardAvatar}
+                        fallbackStyle={[styles.commentCardAvatar, styles.commentCardGrayAvatar]}
+                        letterStyle={styles.commentCardGrayAvatarText}
+                      />
                       <Text style={[styles.username, { marginBottom: 0 }, Platform.OS === 'web' && styles.webArgumentUsername]}>
                         {commentSpeaker?.username || 'Unknown'}
                       </Text>
@@ -824,19 +857,12 @@ const RemoveRepost = async (orig: Post) => {
                         {/* ORIGINAL ARGUMENT */}
                         <View style={[styles.argumentBox, Platform.OS === 'web' && styles.webArgumentBox]}>
                           <View style={{ flexDirection: 'row', alignItems: 'flex-start' }}>
-                            {originalPost?.user?.avatar ? (
-                              <Image
-                                source={{ uri: `${process.env.EXPO_PUBLIC_SUPABASE_URL}/storage/v1/object/public/files/${originalPost.user.id}/${originalPost.user.avatar}` }}
-                                style={styles.avatar}
-                                onError={(e) => console.log('Avatar load failed (originalPost):', originalPost.user?.avatar, e.nativeEvent)}
-                              />
-                            ) : (
-                              <View style={styles.grayCircleAvatar}>
-                                <Text style={styles.grayCircleText}>
-                                  {originalPost?.user?.username?.[0]?.toUpperCase() || '?'}
-                                </Text>
-                              </View>
-                            )}
+                            <ProfileAvatar
+                              profile={originalPost?.user}
+                              imageStyle={styles.avatar}
+                              fallbackStyle={styles.grayCircleAvatar}
+                              letterStyle={styles.grayCircleText}
+                            />
 
                             <View style={{ flex: 1 }}>
                               <View style={{ flexDirection: 'row', alignItems: 'center' }}>
@@ -876,19 +902,12 @@ const RemoveRepost = async (orig: Post) => {
                         {/* COUNTER ARGUMENT */}
                         <View style={[styles.argumentBox, Platform.OS === 'web' && styles.webArgumentBox]}>
                           <View style={{ flexDirection: 'row', alignItems: 'flex-start' }}>
-                            {debate.challenger?.avatar ? (
-                              <Image
-                                source={{ uri: `${process.env.EXPO_PUBLIC_SUPABASE_URL}/storage/v1/object/public/files/${debate.challenger?.id}/${debate.challenger?.avatar}` }}
-                                style={styles.avatar}
-                                onError={(e) => console.log('Avatar load failed (challenger):', debate.challenger?.avatar, e.nativeEvent)}
-                              />
-                            ) : (
-                              <View style={styles.grayCircleAvatar}>
-                                <Text style={styles.grayCircleText}>
-                                  {debate.challenger?.username?.[0]?.toUpperCase() || '?'}
-                                </Text>
-                              </View>
-                            )}
+                            <ProfileAvatar
+                              profile={debate.challenger}
+                              imageStyle={styles.avatar}
+                              fallbackStyle={styles.grayCircleAvatar}
+                              letterStyle={styles.grayCircleText}
+                            />
 
                             <View style={{ flex: 1 }}>
                               <View style={{ flexDirection: 'row', alignItems: 'center' }}>
@@ -968,22 +987,7 @@ const RemoveRepost = async (orig: Post) => {
                  
                   
                   
-                  {hasExistingDebate ? (
-                    <Pressable
-                      style={styles.actionIconDebateButton}
-                      onPress={() =>
-                        router.push({
-                          pathname: '/mainDebate',
-                          params: { postId: originalPostId },
-                        })
-                      }
-                    >
-                      <View style={styles.buttonContent}>
-                        <VoteIcon size={15} color="#b0b0b0" />
-                        <Text style={styles.buttonText}>Vote</Text>
-                      </View>
-                    </Pressable>
-                  ) : canDebate ? (
+                  {canDebate && (
                     <Pressable
                       style={styles.actionIconDebateButton}
                       onPress={() =>
@@ -996,21 +1000,6 @@ const RemoveRepost = async (orig: Post) => {
                       <View style={styles.buttonContent}>
                         <Swords size={15} color="#b0b0b0" />
                         <Text style={styles.buttonText}>Debate</Text>
-                      </View>
-                    </Pressable>
-                  ) : (
-                    <Pressable
-                      style={styles.actionIconDebateButton}
-                      onPress={() =>
-                        router.push({
-                          pathname: '/mainDebate',
-                          params: { postId: originalPostId },
-                        })
-                      }
-                    >
-                      <View style={styles.buttonContent}>
-                        <EyeIcon size={15} color="#b0b0b0" />
-                        <Text style={styles.buttonText}>View</Text>
                       </View>
                     </Pressable>
                   )}

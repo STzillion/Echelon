@@ -28,7 +28,7 @@ export default function RootLayout() {
           <PostsProvider>
             <Stack initialRouteName='(auth)' screenOptions={{ headerShown: false }}>
               <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
-              <Stack.Screen name="(auth)" options={{ headerShown: false}} />
+              <Stack.Screen name="(auth)" options={{ headerShown: false }} />
               <Stack.Screen name="post" options={{ headerShown: false, presentation:'modal' }} />
               <Stack.Screen name="camera" options={{ headerShown: false, presentation:'modal' }} />
               <Stack.Screen

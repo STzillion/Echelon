@@ -13,12 +13,24 @@ import * as Crypto from 'expo-crypto';
 import * as ImagePicker from 'expo-image-picker';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useVideoPlayer, VideoView } from 'expo-video';
-import { Camera, Hash, Images, VideoIcon } from 'lucide-react-native';
+import { Camera, Hash, Images, VideoIcon, X } from 'lucide-react-native';
 import React, { useState } from 'react';
 import { Alert, Image, Keyboard, KeyboardAvoidingView, Platform, TouchableWithoutFeedback, View, } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { createCompactStyleSheet } from '@/lib/compact-ui';
 import Input from './input';
+
+function DismissKeyboard({ children }: { children: React.ReactNode }) {
+  if (Platform.OS === 'web') {
+    return <View style={{ flex: 1 }}>{children}</View>;
+  }
+
+  return (
+    <TouchableWithoutFeedback onPress={Keyboard.dismiss}>
+      {children}
+    </TouchableWithoutFeedback>
+  );
+}
 
 export default () => {
   const { user } = useAuth();
@@ -276,13 +288,14 @@ export default () => {
 
 
   return (
-    <SafeAreaView style={styles.container}>
+    <View style={styles.screenBackground}>
+      <SafeAreaView style={[styles.container, Platform.OS === 'web' && styles.webContainer]}>
       <KeyboardAvoidingView
         style={{ flex: 1 }}
         behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
         keyboardVerticalOffset={75}
       >
-        <TouchableWithoutFeedback onPress={Keyboard.dismiss} style={{ flex: 1 }}>
+        <DismissKeyboard>
           <VStack style={{ flex: 1, justifyContent: 'space-between' }}>
             {/* Header */}
             <HStack style={styles.headerRow}>
@@ -337,11 +350,24 @@ export default () => {
 
                   {/* Local preview */}
                   {photo ? (
-                    <ImageWithText
-                      textArray={textArray}
-                      source={{ uri: photo }}
-                      style={{ width: 100, height: 100, borderRadius: 10, marginTop: 8 }}
-                    />
+                    <View style={styles.imagePreviewContainer}>
+                      <ImageWithText
+                        textArray={textArray}
+                        source={{ uri: photo }}
+                        style={styles.imagePreview}
+                      />
+                      <Pressable
+                        accessibilityLabel="Remove image"
+                        accessibilityRole="button"
+                        onPress={() => {
+                          setPhoto('');
+                          setImageFilename(null);
+                        }}
+                        style={styles.removeImageButton}
+                      >
+                        <X size={14} color="#ffffff" />
+                      </Pressable>
+                    </View>
                   ) : null}
                   {/* Video preview */}
                   {video ? (
@@ -370,24 +396,44 @@ export default () => {
             <HStack style={styles.footerRow}>
               <Text style={styles.replyInfo}>Anyone can reply or debate</Text>
               <Button
-                style={[styles.postButton, { opacity: isDisabled ? 0.3 : 1 }]}
+                style={[styles.postButton, { opacity: isDisabled ? 0.6 : 1 }]}
                 onPress={handlePostTypeSelection}
                 disabled={isDisabled || isUploading}
               >
-                <ButtonText>{isUploading ? 'Uploading...' : 'Post'}</ButtonText>
+                <ButtonText style={styles.postButtonText}>
+                  {isUploading ? 'Uploading...' : 'Post'}
+                </ButtonText>
               </Button>
             </HStack>
           </VStack>
-        </TouchableWithoutFeedback>
+        </DismissKeyboard>
       </KeyboardAvoidingView>
-    </SafeAreaView>
+      </SafeAreaView>
+    </View>
   );
 }
 
 const styles = createCompactStyleSheet({
+  screenBackground: {
+    flex: 1,
+    backgroundColor: '#0f0f0f',
+  },
   container: {
     flex: 1,
     backgroundColor: '#0f0f0f',
+  },
+  webContainer: {
+    width: '100%',
+    maxWidth: 560,
+    alignSelf: 'center',
+    marginTop: 64,
+    paddingHorizontal: 20,
+    backgroundColor: '#0f0f0f',
+    borderTopLeftRadius: 24,
+    borderTopRightRadius: 24,
+    overflow: 'hidden',
+    borderWidth: 1,
+    borderColor: 'rgba(255, 255, 255, 0.08)',
   },
 
   headerRow: {
@@ -460,6 +506,33 @@ const styles = createCompactStyleSheet({
     paddingVertical: 8,
   },
 
+  imagePreviewContainer: {
+    position: 'relative',
+    width: 100,
+    height: 100,
+    marginTop: 8,
+    borderRadius: 10,
+    overflow: 'hidden',
+  },
+
+  imagePreview: {
+    width: '100%',
+    height: '100%',
+    borderRadius: 10,
+  },
+
+  removeImageButton: {
+    position: 'absolute',
+    top: 5,
+    right: 5,
+    width: 24,
+    height: 24,
+    borderRadius: 12,
+    backgroundColor: 'rgba(0, 0, 0, 0.75)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+
   actionIconsRow: {
     flexDirection: 'row',
     marginTop: 8,
@@ -490,6 +563,11 @@ const styles = createCompactStyleSheet({
     shadowOpacity: 0.08,
     shadowRadius: 6,
     elevation: 1,
+  },
+
+  postButtonText: {
+    color: '#111111',
+    fontWeight: '700',
   },
 
   grayCircleAvatar: {

@@ -23,6 +23,18 @@ function DebateVideo({ uri, style }: { uri: string; style: import('react-native'
   return <VideoView player={player} style={style} contentFit="contain" />;
 }
 
+function DismissKeyboard({ children }: { children: React.ReactNode }) {
+  if (Platform.OS === 'web') {
+    return <View style={{ flex: 1 }}>{children}</View>;
+  }
+
+  return (
+    <TouchableWithoutFeedback onPress={Keyboard.dismiss}>
+      {children}
+    </TouchableWithoutFeedback>
+  );
+}
+
 export default function DebatePage() {
   const { postId } = useLocalSearchParams<{ postId: string }>();
   const { user } = useAuth();
@@ -208,14 +220,22 @@ export default function DebatePage() {
   };
 
   return (
-    <SafeAreaView style={styles.container}>
+    <View style={styles.screenBackground}>
+      <SafeAreaView style={[styles.container, Platform.OS === 'web' && styles.webContainer]}>
       <KeyboardAvoidingView
         style={{ flex: 1 }}
         behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
         keyboardVerticalOffset={Platform.OS === 'ios' ? 10 : 0}
       >
-        <TouchableWithoutFeedback onPress={Keyboard.dismiss} style={{ flex: 1 }}>
-          <VStack style={{ flex: 1, justifyContent: 'space-between', paddingHorizontal: 20, paddingBottom: 16 }}>
+        <DismissKeyboard>
+          <VStack
+            style={{
+              flex: 1,
+              justifyContent: Platform.OS === 'web' ? 'flex-start' : 'space-between',
+              paddingHorizontal: 20,
+              paddingBottom: 16,
+            }}
+          >
             <View>
               {/* Header */}
               <View style={styles.headerRow}>
@@ -241,12 +261,16 @@ export default function DebatePage() {
                       keyboardVisible && post?.file && { maxHeight: 180 },
                     ]}
                   >
-                    <BlurView intensity={28} tint="dark" style={StyleSheet.absoluteFill} />
-                    <LinearGradient
-                      colors={['rgba(255, 255, 255, 0.07)', 'rgba(255, 255, 255, 0.02)']}
-                      style={StyleSheet.absoluteFill}
-                      pointerEvents="none"
-                    />
+                    {Platform.OS !== 'web' ? (
+                      <>
+                        <BlurView intensity={28} tint="dark" style={StyleSheet.absoluteFill} />
+                        <LinearGradient
+                          colors={['rgba(255, 255, 255, 0.07)', 'rgba(255, 255, 255, 0.02)']}
+                          style={StyleSheet.absoluteFill}
+                          pointerEvents="none"
+                        />
+                      </>
+                    ) : null}
                     <View style={styles.postMetaRow}>
                       <View style={styles.badge}>
                         <Text style={styles.badgeText}>OP</Text>
@@ -257,7 +281,9 @@ export default function DebatePage() {
                       </Text>
                     </View>
 
-                    <Text style={styles.postText}>{post.text ?? 'No post text available.'}</Text>
+                    <Text style={[styles.postText, Platform.OS === 'web' && styles.webPostText]}>
+                      {post.text ?? 'No post text available.'}
+                    </Text>
 
                     {post.file ? (
                       post.file.endsWith('.mp4') ? (
@@ -317,31 +343,40 @@ export default function DebatePage() {
               </View>
 
               <View style={styles.inputContainer}>
-                <BlurView intensity={24} tint="dark" style={StyleSheet.absoluteFill} />
-                <LinearGradient
-                  colors={['rgba(255, 255, 255, 0.08)', 'rgba(255, 255, 255, 0.03)']}
-                  style={StyleSheet.absoluteFill}
-                  pointerEvents="none"
-                />
+                {Platform.OS !== 'web' ? (
+                  <>
+                    <BlurView intensity={24} tint="dark" style={StyleSheet.absoluteFill} />
+                    <LinearGradient
+                      colors={['rgba(255, 255, 255, 0.08)', 'rgba(255, 255, 255, 0.03)']}
+                      style={StyleSheet.absoluteFill}
+                      pointerEvents="none"
+                    />
+                  </>
+                ) : null}
 
                 <TextInput
                   style={[
                     styles.textInput,
-                    { minHeight: Math.max(56, inputHeight) },
+                    Platform.OS === 'web' && styles.webTextInput,
+                    {
+                      minHeight: Math.max(56, inputHeight),
+                      ...(Platform.OS === 'web' ? { height: 120 } : {}),
+                    },
                   ]}
                   placeholder="Type your response"
                   placeholderTextColor="rgba(255, 255, 255, 0.45)"
                   multiline
                   value={defendText}
                   onChangeText={setDefendText}
-                  onContentSizeChange={(e) => {
-                    const h = e.nativeEvent.contentSize.height + 12;
-                    setInputHeight(h);
-                  }}
+                  onContentSizeChange={
+                    Platform.OS === 'web'
+                      ? undefined
+                      : (e) => setInputHeight(e.nativeEvent.contentSize.height + 12)
+                  }
                 />
 
-                {/* Icons overlay inside the input box; hide when there's text or media */}
-                {!defendText.trim() && !photo && !videoFile ? (
+                {/* Keep media controls available while drafting; hide them when media is attached. */}
+                {!photo && !videoFile ? (
                   <View style={styles.iconsOverlay} pointerEvents="box-none">
                     <Pressable onPress={addphoto} style={styles.iconButtonInline} hitSlop={6}>
                       <ImageIcon size={19} color="#9ca3af" strokeWidth={1.8} />
@@ -397,16 +432,34 @@ export default function DebatePage() {
               </View>
             </View>
           </VStack>
-        </TouchableWithoutFeedback>
+        </DismissKeyboard>
       </KeyboardAvoidingView>
-    </SafeAreaView>
+      </SafeAreaView>
+    </View>
   );
 }
 
 const styles = createCompactStyleSheet({
+  screenBackground: {
+    flex: 1,
+    backgroundColor: '#0f0f0f',
+  },
   container: {
     flex: 1,
     backgroundColor: '#0a0a0c',
+  },
+  webContainer: {
+    width: '100%',
+    maxWidth: 560,
+    alignSelf: 'center',
+    marginTop: 64,
+    paddingHorizontal: 20,
+    backgroundColor: '#0f0f0f',
+    borderTopLeftRadius: 24,
+    borderTopRightRadius: 24,
+    overflow: 'hidden',
+    borderWidth: 1,
+    borderColor: 'rgba(255, 255, 255, 0.08)',
   },
   headerRow: {
     marginBottom: 16,
@@ -486,6 +539,9 @@ const styles = createCompactStyleSheet({
     fontSize: 15,
     lineHeight: 23,
     marginBottom: 8,
+  },
+  webPostText: {
+    lineHeight: 1.4,
   },
   vsContainer: {
     marginVertical: 14,
@@ -582,6 +638,9 @@ const styles = createCompactStyleSheet({
     paddingBottom: 2,
     paddingHorizontal: 4,
     textAlignVertical: 'top',
+  },
+  webTextInput: {
+    lineHeight: 22,
   },
   iconsOverlay: {
     position: 'absolute',
