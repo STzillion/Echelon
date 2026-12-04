@@ -742,10 +742,10 @@ const RemoveRepost = async (orig: Post) => {
                   <View style={styles.repostInfoRow}>
                     <Repeat size={15} color="#aaa" strokeWidth={2} />
                     <Text style={styles.repostInfo}>
-                      Reposted by 
+                      Opinioned by
                     </Text>
                     <Pressable onPress = {() => router.push(
-                      {pathname: `/user`, 
+                      {pathname:`/user`, 
                       params: { userId: post.repost_user_id } 
                       })}>
                       <Text style={styles.repostInfo}>
@@ -755,7 +755,7 @@ const RemoveRepost = async (orig: Post) => {
                   </View>
                 )}
                 <Pressable onPress = {() => router.push(
-                  {pathname: `/user`, 
+                  {pathname:`/user`, 
                   params: { userId: postAuthor?.id ?? displayPost.user_id }
                   })}>
 

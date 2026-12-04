@@ -1052,8 +1052,7 @@ export default function MainDebateScreen() {
   const pendingFeedCommentId = useRef<string | null>(null);
   const lastThreadSlideIndices = useRef<Record<string, number>>({});
   const commentsContainerOffset = useRef(0);
-  const commentThreadOffsets = useRef<Record<string, { y: number; height: number }>>({});
-  const commentThreadRefs = useRef<Record<string, ComponentRef<typeof View> | null>>({});
+  const commentThreadOffsets = useRef<Record<string, { y: number }>>({});
   const pendingVerticalThreadScroll = useRef<string | null>(null);
   const pendingVerticalThreadScrollY = useRef<number | null>(null);
   const nativeThreadScrollRetryTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -1125,30 +1124,8 @@ export default function MainDebateScreen() {
         }
       };
 
-      if (Platform.OS === 'web') {
-        const targetY = getCommentThreadScrollTarget(threadRootId);
-        if (targetY !== null) issueScroll(targetY);
-        return;
-      }
-
-      const threadRef = commentThreadRefs.current[threadRootId];
-      const scrollRef = mainScrollRef.current;
-      if (!threadRef || !scrollRef) return;
-      threadRef.measureInWindow((_x, threadWindowY) => {
-        if (pendingVerticalThreadScroll.current !== threadRootId) return;
-        scrollRef.measureInWindow((_scrollX, scrollWindowY) => {
-          if (pendingVerticalThreadScroll.current !== threadRootId) return;
-          const viewportHeight = mainScrollViewportHeight.current;
-          const contentHeight = mainScrollContentHeight.current;
-          if (!viewportHeight || !contentHeight) return;
-
-          const threadContentY = mainScrollOffset.current + threadWindowY - scrollWindowY;
-          if (threadContentY > contentHeight) return;
-          const maxScrollY = Math.max(0, contentHeight - viewportHeight);
-          const targetY = Math.max(0, Math.min(threadContentY - 12, maxScrollY));
-          issueScroll(targetY);
-        });
-      });
+      const targetY = getCommentThreadScrollTarget(threadRootId);
+      if (targetY !== null) issueScroll(targetY);
     });
   }, [getCommentThreadScrollTarget]);
 
@@ -2143,14 +2120,10 @@ export default function MainDebateScreen() {
                     return (
                       <View
                         key={comment.id}
-                        ref={(view) => {
-                          commentThreadRefs.current[comment.id] = view;
-                        }}
                         style={styles.commentThread}
                         onLayout={(event) => {
                           commentThreadOffsets.current[comment.id] = {
                             y: event.nativeEvent.layout.y,
-                            height: event.nativeEvent.layout.height,
                           };
                           if (pendingVerticalThreadScroll.current === comment.id) {
                             scrollToCommentThread(comment.id);
