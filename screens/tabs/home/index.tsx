@@ -1,6 +1,8 @@
 // Helper to format time difference
 
 import { Text } from '@/components/ui/text';
+import type { ActivitySignal } from '@/lib/activity-ranking';
+import { ActivityWeight, getActivityScore, isRecentAuthorContent } from '@/lib/activity-ranking';
 import { createCompactStyleSheet } from '@/lib/compact-ui';
 import { supabase } from '@/lib/supabase';
 import { useAuth } from '@/providers/AuthProvider';
@@ -239,10 +241,12 @@ const toggleFollow = async (targetUserId: string) => {
      } else {
        setRootPosts((currentPosts) => currentPosts.map((post) =>
          post.id === postId
-           ? { ...post, likes: [...(post.likes || []), { user_id: currentUser.id }] }
+           ? {
+               ...post,
+               likes: [...(post.likes || []), { user_id: currentUser.id, created_at: new Date().toISOString() }],
+             }
            : post
        ));
-       await refetch();
      }
    } catch (err) {
      console.error('Exception adding like:', err);
@@ -264,7 +268,6 @@ const toggleFollow = async (targetUserId: string) => {
                }
              : post
          ));
-         await refetch();
        }
      } catch (err) {
        console.error('Exception removing like:', err);
@@ -280,9 +283,15 @@ const RemoveRepost = async (orig: Post) => {
       .delete()
       .eq('post_id', rootPost.id)
       .eq('user_id', currentUser?.id);
-    if (repostError) console.log('Error removing repost:', repostError);
-    await refetch();
-    await loadFeedData(true);
+    if (repostError) {
+      console.error('Error removing repost:', repostError);
+      return;
+    }
+    setRepostRows((currentRows) =>
+      currentRows.filter((repost) =>
+        repost.post_id !== rootPost.id || repost.user_id !== currentUser?.id
+      )
+    );
   } catch (err) {
     console.error('Exception removing repost:', err);
   }
@@ -292,11 +301,14 @@ const RemoveRepost = async (orig: Post) => {
     const rootPost = orig.parent_id
       ? posts?.find((post) => post.id === orig.parent_id) || orig
       : orig;
+    const repostId = Crypto.randomUUID();
+    const createdAt = new Date().toISOString();
     const { error: repostError } = await supabase.from('Repost').insert({
-      id: Crypto.randomUUID(),
+      id: repostId,
       user_id: currentUser?.id,
       post_id: rootPost.id,
       post_text: rootPost.text,
+      created_at: createdAt,
     });
 
     if (repostError) {
@@ -304,8 +316,17 @@ const RemoveRepost = async (orig: Post) => {
       return;
     }
 
-    await refetch();
-    await loadFeedData(true);
+    setRepostRows((currentRows) => [
+      {
+        id: repostId,
+        user_id: currentUser.id,
+        post_id: rootPost.id,
+        post_text: rootPost.text,
+        created_at: createdAt,
+        user: currentUser,
+      },
+      ...currentRows,
+    ]);
   } catch (err) {
     console.error('Error reposting:', err);
   }
@@ -334,7 +355,7 @@ const RemoveRepost = async (orig: Post) => {
       supabase
         .from('Comment')
         .select(
-          'id, post_id, speaker_id, text, file, created_at, parent_comment_id, reply_to_comment_id, speaker:User!speaker_id(id, username, avatar), likes:Like(user_id), reposts:Repost(user_id)'
+          'id, post_id, speaker_id, text, file, created_at, parent_comment_id, reply_to_comment_id, speaker:User!speaker_id(id, username, avatar), likes:Like(user_id,created_at), reposts:Repost(user_id,created_at)'
         )
         .in('post_id', threadPostIds),
       supabase.from('Post').select('id, text, user:User!user_id(id, username)').in('id', threadPostIds),
@@ -480,7 +501,7 @@ const RemoveRepost = async (orig: Post) => {
     const cursor = reset ? null : feedCursor;
     let rootQuery = supabase
       .from('Post')
-      .select('*, user:User!user_id(*), repost_user:User!repost_user_id(*), likes:Like(*), comments:Comment!Comment_post_id_fkey(id,parent_comment_id)')
+      .select('*, user:User!user_id(*), repost_user:User!repost_user_id(*), likes:Like(*), comments:Comment!Comment_post_id_fkey(id,parent_comment_id,created_at)')
       .is('parent_id', null)
       .is('comments.parent_comment_id', null)
       .order('created_at', { ascending: false })
@@ -584,6 +605,7 @@ const RemoveRepost = async (orig: Post) => {
 
   const feedPosts = React.useMemo(() => {
     const rootPosts = sortedPosts.filter((post) => !post.parent_id);
+    const rootPostsById = new Map(rootPosts.map((post) => [post.id, post]));
     const repostItems = repostRows
       .filter((repost) => repost.user_id !== currentUser?.id)
       .map((repost) => {
@@ -600,12 +622,83 @@ const RemoveRepost = async (orig: Post) => {
       })
       .filter(Boolean) as Post[];
 
+    const now = Date.now();
+    const newestOwnPost = rootPosts
+      .filter((post) =>
+        post.user_id === currentUser?.id &&
+        !post.repost_user_id &&
+        !post.source_comment_id &&
+        isRecentAuthorContent(post.created_at, now)
+      )
+      .sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at))[0];
+
+    const getPostActivityScore = (post: Post) => {
+      const sourcePostId = post.parent_id ?? post.id;
+      const sourcePost = rootPostsById.get(sourcePostId) ?? post;
+      const signals: ActivitySignal[] = [
+        ...(sourcePost.likes ?? []).map((like) => ({
+          created_at: like.created_at,
+          weight: ActivityWeight.like,
+        })),
+        ...(sourcePost.comments ?? []).map((comment) => ({
+          created_at: comment.created_at,
+          weight: ActivityWeight.reply,
+        })),
+        ...repostRows
+          .filter((repost) => repost.post_id === sourcePostId)
+          .map((repost) => ({
+            created_at: repost.created_at,
+            weight: ActivityWeight.repost,
+          })),
+      ];
+
+      if (sourcePost.source_comment_id) {
+        const sourceComment = commentContext.comments.find(
+          (comment: any) => comment.id === sourcePost.source_comment_id
+        );
+        if (sourceComment) {
+          signals.push(
+            ...(sourceComment.likes ?? []).map((like: any) => ({
+              created_at: like.created_at,
+              weight: ActivityWeight.like,
+            })),
+            ...(sourceComment.reposts ?? []).map((repost: any) => ({
+              created_at: repost.created_at,
+              weight: ActivityWeight.repost,
+            })),
+            ...commentContext.comments
+              .filter((comment: any) => comment.parent_comment_id === sourceComment.id)
+              .map((reply: any) => ({
+                created_at: reply.created_at,
+                weight: ActivityWeight.reply,
+              }))
+          );
+        }
+        if (sourcePost.repost_user_id) {
+          signals.push({
+            created_at: sourcePost.created_at,
+            weight: ActivityWeight.repost,
+          });
+        }
+      }
+
+      return getActivityScore(sourcePost.created_at, signals, now);
+    };
+
     return [...rootPosts, ...repostItems]
       .filter((post) => !(post.source_comment_id && post.repost_user_id === currentUser?.id))
       .sort(
-        (a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime()
+        (a, b) => {
+          const aIsNewestOwnPost = a.id === newestOwnPost?.id;
+          const bIsNewestOwnPost = b.id === newestOwnPost?.id;
+          if (aIsNewestOwnPost !== bIsNewestOwnPost) return aIsNewestOwnPost ? -1 : 1;
+
+          const activityDifference = getPostActivityScore(b) - getPostActivityScore(a);
+          if (activityDifference !== 0) return activityDifference;
+          return Date.parse(b.created_at) - Date.parse(a.created_at);
+        }
       );
-  }, [rootPosts, repostRows, sortedPosts, currentUser?.id]);
+  }, [rootPosts, repostRows, sortedPosts, commentContext, currentUser?.id]);
 
 
 

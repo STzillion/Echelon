@@ -23,9 +23,9 @@ export type Post = {
     avatar?: string;
   };
   Post?: Post[]; //for replies
-  likes?: { user_id: string }[]; // added to support like state
-  reposts?: { user_id: string; post_id?: string }[];
-  comments?: { id: string }[];
+  likes?: { user_id: string; created_at?: string | null }[]; // added to support like state
+  reposts?: { user_id: string; post_id?: string; created_at?: string | null }[];
+  comments?: { id: string; parent_comment_id?: string | null; created_at?: string | null }[];
 };
 export type User = {
   id: string;

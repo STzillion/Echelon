@@ -5,6 +5,7 @@ import {
   useCommentDebates,
   useDebate,
 } from '@/hooks/use-debate';
+import { ActivityWeight, getActivityScore, isRecentAuthorContent } from '@/lib/activity-ranking';
 import { createCompactStyleSheet } from '@/lib/compact-ui';
 import { supabase } from '@/lib/supabase';
 import { useAuth } from '@/providers/AuthProvider';
@@ -459,6 +460,46 @@ export default function MainDebateScreen() {
     updateComment,
     refetch: refetchComments,
   } = useComments(rootPost?.id);
+  const rankedTopLevelComments = React.useMemo(() => {
+    const allComments = comments ?? [];
+    const topLevelComments = allComments.filter((comment) => !comment.parent_comment_id);
+    const now = Date.now();
+    const newestOwnComment = topLevelComments
+      .filter((comment) =>
+        comment.speaker_id === currentUser?.id &&
+        isRecentAuthorContent(comment.created_at, now)
+      )
+      .sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at))[0];
+
+    const getCommentActivityScore = (comment: CommentItem) => {
+      const replies = allComments.filter((item) => item.parent_comment_id === comment.id);
+      const signals = [
+        ...(comment.likes ?? []).map((like) => ({
+          created_at: like.created_at,
+          weight: ActivityWeight.like,
+        })),
+        ...(comment.reposts ?? []).map((repost) => ({
+          created_at: repost.created_at,
+          weight: ActivityWeight.repost,
+        })),
+        ...replies.map((reply) => ({
+          created_at: reply.created_at,
+          weight: ActivityWeight.reply,
+        })),
+      ];
+      return getActivityScore(comment.created_at, signals, now);
+    };
+
+    return [...topLevelComments].sort((a, b) => {
+      const aIsNewestOwnComment = a.id === newestOwnComment?.id;
+      const bIsNewestOwnComment = b.id === newestOwnComment?.id;
+      if (aIsNewestOwnComment !== bIsNewestOwnComment) return aIsNewestOwnComment ? -1 : 1;
+
+      const activityDifference = getCommentActivityScore(b) - getCommentActivityScore(a);
+      if (activityDifference !== 0) return activityDifference;
+      return Date.parse(b.created_at) - Date.parse(a.created_at);
+    });
+  }, [comments, currentUser?.id]);
   const {
     commentDebates,
     load: loadCommentDebates,
@@ -939,7 +980,7 @@ export default function MainDebateScreen() {
       return {
         ...current,
         likes: liked
-          ? [...currentLikes, { user_id: userId }]
+          ? [...currentLikes, { user_id: userId, created_at: new Date().toISOString() }]
           : currentLikes.filter((item) => item.user_id !== userId),
       };
     });
@@ -984,7 +1025,7 @@ export default function MainDebateScreen() {
       return {
         ...current,
         reposts: reposted
-          ? [...currentReposts, { user_id: userId }]
+          ? [...currentReposts, { user_id: userId, created_at: new Date().toISOString() }]
           : currentReposts.filter((item) => item.user_id !== userId),
       };
     });
@@ -1641,7 +1682,7 @@ export default function MainDebateScreen() {
         text: newCommentText.trim(),
         file: mediaFilename,
         is_debatable: isDebatable,
-      }).select('*, speaker:User!speaker_id(id,username,avatar), likes:Like(user_id), reposts:Repost(user_id)').single();
+      }).select('*, speaker:User!speaker_id(id,username,avatar), likes:Like(user_id,created_at), reposts:Repost(user_id,created_at)').single();
 
       if (error) {
         console.error('Error posting comment:', error);
@@ -2135,7 +2176,7 @@ export default function MainDebateScreen() {
                 {!(comments ?? []).some((comment) => !comment.parent_comment_id) ? (
                   <Text style={styles.noCommentsText}>No comments yet.</Text>
                 ) : (
-                  (comments ?? []).filter((comment) => !comment.parent_comment_id).map((comment) => {
+                  rankedTopLevelComments.map((comment) => {
                     const threadComments = getThreadComments(comment.id);
                     const activeThreadCommentId = activeThreadCommentIds[comment.id];
                     const activeThreadIndex = Math.max(

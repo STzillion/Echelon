@@ -14,8 +14,8 @@ export type CommentItem = {
   is_debatable: boolean;
   created_at: string;
   speaker?: User;
-  likes?: { user_id: string }[];
-  reposts?: { user_id: string }[];
+  likes?: { user_id: string; created_at?: string | null }[];
+  reposts?: { user_id: string; created_at?: string | null }[];
 };
 
 type CommentCursor = {
@@ -32,10 +32,10 @@ const fetchCommentPage = async (
 ): Promise<{ comments: CommentItem[]; nextCursor: CommentCursor | null; hasMore: boolean }> => {
   let query = supabase
     .from('Comment')
-    .select('*, speaker:User!speaker_id(id,username,avatar), likes:Like(user_id), reposts:Repost(user_id)')
+    .select('*, speaker:User!speaker_id(id,username,avatar), likes:Like(user_id,created_at), reposts:Repost(user_id,created_at)')
     .eq('post_id', postId)
-    .order('created_at', { ascending: true })
-    .order('id', { ascending: true })
+    .order('created_at', { ascending: Boolean(parentCommentId) })
+    .order('id', { ascending: Boolean(parentCommentId) })
     .limit(COMMENT_PAGE_SIZE + 1);
 
   query = parentCommentId
@@ -43,8 +43,9 @@ const fetchCommentPage = async (
     : query.is('parent_comment_id', null);
 
   if (cursor) {
+    const cursorOperator = parentCommentId ? 'gt' : 'lt';
     query = query.or(
-      `created_at.gt.${cursor.created_at},and(created_at.eq.${cursor.created_at},id.gt.${cursor.id})`
+      `created_at.${cursorOperator}.${cursor.created_at},and(created_at.eq.${cursor.created_at},id.${cursorOperator}.${cursor.id})`
     );
   }
 
@@ -246,7 +247,7 @@ export const useComments = (postId?: string) => {
       visited.add(nextCommentId);
       const { data: comment, error: fetchError } = await supabase
         .from('Comment')
-        .select('*, speaker:User!speaker_id(id,username,avatar), likes:Like(user_id), reposts:Repost(user_id)')
+        .select('*, speaker:User!speaker_id(id,username,avatar), likes:Like(user_id,created_at), reposts:Repost(user_id,created_at)')
         .eq('post_id', postId)
         .eq('id', nextCommentId)
         .maybeSingle();
