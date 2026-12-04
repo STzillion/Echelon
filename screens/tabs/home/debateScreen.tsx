@@ -11,7 +11,7 @@ import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useVideoPlayer, VideoView } from 'expo-video';
 import { ArrowLeft, Camera, Image as ImageIcon, Swords, Video as VideoIcon, X } from 'lucide-react-native';
 import React, { useEffect, useState } from 'react';
-import { ActivityIndicator, Alert, Image, Keyboard, KeyboardAvoidingView, Platform, Pressable, StyleSheet, TextInput, TouchableWithoutFeedback, View } from 'react-native';
+import { ActivityIndicator, Alert, Image, Keyboard, KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, TextInput, TouchableWithoutFeedback, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { createCompactStyleSheet } from '@/lib/compact-ui';
 import { BlurView } from 'expo-blur';
@@ -228,15 +228,22 @@ export default function DebatePage() {
         keyboardVerticalOffset={Platform.OS === 'ios' ? 10 : 0}
       >
         <DismissKeyboard>
-          <VStack
-            style={{
-              flex: 1,
-              justifyContent: Platform.OS === 'web' ? 'flex-start' : 'space-between',
-              paddingHorizontal: 20,
-              paddingBottom: 16,
-            }}
+          <ScrollView
+            style={{ flex: 1 }}
+            contentContainerStyle={{ flexGrow: 1 }}
+            keyboardShouldPersistTaps="handled"
+            keyboardDismissMode="on-drag"
+            showsVerticalScrollIndicator={false}
           >
-            <View>
+            <VStack
+              style={{
+                flex: 1,
+                justifyContent: Platform.OS === 'web' ? 'flex-start' : 'space-between',
+                paddingHorizontal: 20,
+                paddingBottom: 16,
+              }}
+            >
+              <View>
               {/* Header */}
               <View style={styles.headerRow}>
                 <Pressable
@@ -319,10 +326,10 @@ export default function DebatePage() {
               ) : (
                 <Text style={styles.errorText}>Unable to load the post.</Text>
               )}
-            </View>
+              </View>
 
-            {/* Rebuttal Composer */}
-            <View style={styles.composerCard}>
+              {/* Rebuttal Composer */}
+              <View style={styles.composerCard}>
               <View style={styles.composerHeaderRow}>
                 <Text style={styles.subTitle}>Rebuttal</Text>
                 <Pressable
@@ -430,8 +437,9 @@ export default function DebatePage() {
                   </View>
                 ) : null}
               </View>
-            </View>
-          </VStack>
+              </View>
+            </VStack>
+          </ScrollView>
         </DismissKeyboard>
       </KeyboardAvoidingView>
       </SafeAreaView>

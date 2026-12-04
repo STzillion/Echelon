@@ -15,7 +15,7 @@ import { router, useLocalSearchParams } from 'expo-router';
 import { useVideoPlayer, VideoView } from 'expo-video';
 import { Camera, Hash, Images, VideoIcon, X } from 'lucide-react-native';
 import React, { useState } from 'react';
-import { Alert, Image, Keyboard, KeyboardAvoidingView, Modal, Platform, TouchableWithoutFeedback, View, } from 'react-native';
+import { Alert, Image, Keyboard, KeyboardAvoidingView, Platform, TouchableWithoutFeedback, View, } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { createCompactStyleSheet } from '@/lib/compact-ui';
 import Input from './input';
@@ -32,6 +32,12 @@ function DismissKeyboard({ children }: { children: React.ReactNode }) {
   );
 }
 
+const DEBATABLE_POST_CHARACTER_LIMIT = 350;
+
+const getCharacterCount = (value: string) => value.length;
+
+const limitCharacters = (value: string, limit: number) => value.slice(0, limit);
+
 export default () => {
   const { user } = useAuth();
   const { addPost } = usedPosts();
@@ -43,7 +49,6 @@ export default () => {
   const [VideoFilename, setVideoFilename] = useState<string | null>(null); 
   const [isUploading, setIsUploading] = useState(false);
   const [isDebate, setIsDebate] = useState(false);
-  const [showPostTypeSelection, setShowPostTypeSelection] = useState(false);
   const { cameraPhotoUri } = useLocalSearchParams<{ cameraPhotoUri?: string }>();
   const [video, setVideo] = useState<string | null>(null);
   const regex = /(#\w+)|(@\w+)|([^#@]+)/g;
@@ -60,7 +65,10 @@ export default () => {
     created_at: new Date().toISOString(),
   };
  
-  const isDisabled = (!text.trim() && !photo && !video) || isUploading;
+  const isDisabled =
+    (!text.trim() && !photo && !video) ||
+    isUploading ||
+    (isDebate && getCharacterCount(text) > DEBATABLE_POST_CHARACTER_LIMIT);
   
    const videoPlayer = useVideoPlayer(video, (player) => {
     player.loop = true;
@@ -188,10 +196,24 @@ export default () => {
     };
   }
 
+  const handlePostTypeChange = (type: boolean) => {
+    setIsDebate(type);
+    if (type) {
+      setText((currentText) => limitCharacters(currentText, DEBATABLE_POST_CHARACTER_LIMIT));
+    }
+  };
+
   const submitPost = async (type: boolean) => {
     setIsDebate(type);
 
     if (!user) return;
+    if (type && getCharacterCount(text) > DEBATABLE_POST_CHARACTER_LIMIT) {
+      Alert.alert(
+        'Character limit reached',
+        `Debatable Posts can have up to ${DEBATABLE_POST_CHARACTER_LIMIT} characters, including spaces.`
+      );
+      return;
+    }
 
      console.log('=== BEFORE INSERT ===');
      console.log('ImageFilename:', ImageFilename);
@@ -268,39 +290,6 @@ export default () => {
     }
   };
 
-  const handlePostTypeSelection = () => {
-    if (isDisabled || isUploading) return;
-
-    if (Platform.OS === 'web') {
-      setShowPostTypeSelection(true);
-      return;
-    }
-
-    Alert.alert(
-      'Post type',
-      'Do you want to post a debate or a regular post?',
-      [
-        {
-          text: 'Regular post',
-          onPress: () => submitPost(false),
-        },
-        {
-          text: 'Debate',
-          onPress: () => submitPost(true),
-        },
-        {
-          text: 'Cancel',
-          style: 'cancel',
-        },
-      ]
-    );
-  };
-
-  const choosePostType = (type: boolean) => {
-    setShowPostTypeSelection(false);
-    void submitPost(type);
-  };
-
   const icons = [Images, Camera, VideoIcon, Hash];
 
 
@@ -360,11 +349,39 @@ export default () => {
                     }}
                     onChange={(id, key, value) => {
                       if (key === 'text') {
-                        setText(value);
+                        setText(isDebate ? limitCharacters(value, DEBATABLE_POST_CHARACTER_LIMIT) : value);
                       }
                     }}
                     textArray={textArray}
                   />
+
+                  <View style={styles.postTypeSelectorRow}>
+                    <Pressable
+                      onPress={() => handlePostTypeChange(false)}
+                      style={[styles.postTypeChoice, !isDebate && styles.postTypeChoiceSelected]}
+                      accessibilityRole="button"
+                      accessibilityState={{ selected: !isDebate }}
+                    >
+                      <Text style={[styles.postTypeChoiceText, !isDebate && styles.postTypeChoiceTextSelected]}>
+                        View only
+                      </Text>
+                    </Pressable>
+                    <Pressable
+                      onPress={() => handlePostTypeChange(true)}
+                      style={[styles.postTypeChoice, isDebate && styles.postTypeChoiceSelected]}
+                      accessibilityRole="button"
+                      accessibilityState={{ selected: isDebate }}
+                    >
+                      <Text style={[styles.postTypeChoiceText, isDebate && styles.postTypeChoiceTextSelected]}>
+                        Debatable Post
+                      </Text>
+                    </Pressable>
+                  </View>
+                  {isDebate ? (
+                    <Text style={styles.characterCount}>
+                      {getCharacterCount(text)}/{DEBATABLE_POST_CHARACTER_LIMIT} characters
+                    </Text>
+                  ) : null}
 
                   {/* Local preview */}
                   {photo ? (
@@ -415,7 +432,7 @@ export default () => {
               <Text style={styles.replyInfo}>Anyone can reply or debate</Text>
               <Button
                 style={[styles.postButton, { opacity: isDisabled ? 0.6 : 1 }]}
-                onPress={handlePostTypeSelection}
+                onPress={() => void submitPost(isDebate)}
                 disabled={isDisabled || isUploading}
               >
                 <ButtonText style={styles.postButtonText}>
@@ -427,42 +444,6 @@ export default () => {
         </DismissKeyboard>
       </KeyboardAvoidingView>
       </SafeAreaView>
-      <Modal
-        transparent
-        animationType="fade"
-        visible={showPostTypeSelection}
-        onRequestClose={() => setShowPostTypeSelection(false)}
-      >
-        <View style={styles.postTypeModalBackdrop}>
-          <View style={styles.postTypeModal}>
-            <Text style={styles.postTypeTitle}>Post type</Text>
-            <Text style={styles.postTypeDescription}>
-              Do you want to post a debate or a regular post?
-            </Text>
-            <Pressable
-              onPress={() => choosePostType(false)}
-              style={styles.postTypeOption}
-              accessibilityRole="button"
-            >
-              <Text style={styles.postTypeOptionText}>Regular post</Text>
-            </Pressable>
-            <Pressable
-              onPress={() => choosePostType(true)}
-              style={styles.postTypeOption}
-              accessibilityRole="button"
-            >
-              <Text style={styles.postTypeOptionText}>Debate</Text>
-            </Pressable>
-            <Pressable
-              onPress={() => setShowPostTypeSelection(false)}
-              style={styles.postTypeCancel}
-              accessibilityRole="button"
-            >
-              <Text style={styles.postTypeCancelText}>Cancel</Text>
-            </Pressable>
-          </View>
-        </View>
-      </Modal>
     </View>
   );
 }
@@ -489,58 +470,6 @@ const styles = createCompactStyleSheet({
     borderWidth: 1,
     borderColor: 'rgba(255, 255, 255, 0.08)',
   },
-  postTypeModalBackdrop: {
-    flex: 1,
-    justifyContent: 'center',
-    alignItems: 'center',
-    padding: 24,
-    backgroundColor: 'rgba(0, 0, 0, 0.72)',
-  },
-  postTypeModal: {
-    width: '100%',
-    maxWidth: 360,
-    padding: 20,
-    borderRadius: 16,
-    borderWidth: 1,
-    borderColor: '#333',
-    backgroundColor: '#181818',
-  },
-  postTypeTitle: {
-    color: '#fff',
-    fontSize: 18,
-    fontWeight: '700',
-  },
-  postTypeDescription: {
-    color: '#a1a1aa',
-    fontSize: 14,
-    lineHeight: 20,
-    marginTop: 6,
-    marginBottom: 16,
-  },
-  postTypeOption: {
-    minHeight: 48,
-    justifyContent: 'center',
-    paddingHorizontal: 12,
-    borderRadius: 10,
-    backgroundColor: '#222',
-    marginTop: 8,
-  },
-  postTypeOptionText: {
-    color: '#fff',
-    fontSize: 15,
-    fontWeight: '600',
-  },
-  postTypeCancel: {
-    alignItems: 'center',
-    paddingVertical: 12,
-    marginTop: 4,
-  },
-  postTypeCancelText: {
-    color: '#a1a1aa',
-    fontSize: 14,
-    fontWeight: '600',
-  },
-
   headerRow: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -585,6 +514,43 @@ const styles = createCompactStyleSheet({
   inputArea: {
     flex: 1,
     marginLeft: 12,
+  },
+
+  postTypeSelectorRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+    marginTop: 8,
+  },
+
+  postTypeChoice: {
+    borderRadius: 999,
+    borderWidth: 1,
+    borderColor: '#444',
+    backgroundColor: '#181818',
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+  },
+
+  postTypeChoiceSelected: {
+    backgroundColor: '#ffffff',
+    borderColor: '#ffffff',
+  },
+
+  postTypeChoiceText: {
+    color: '#d4d4d8',
+    fontSize: 13,
+    fontWeight: '600',
+  },
+
+  postTypeChoiceTextSelected: {
+    color: '#111111',
+  },
+
+  characterCount: {
+    color: '#888',
+    fontSize: 12,
+    marginTop: 4,
   },
 
   username: {
