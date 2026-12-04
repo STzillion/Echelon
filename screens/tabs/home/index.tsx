@@ -1051,7 +1051,8 @@ const styles = createCompactStyleSheet({
  webArgumentBox: {
   padding: 5,
   marginTop: 3,
-  borderRadius: 8,
+  borderRadius: 18,
+  overflow: 'hidden',
   minHeight: 0,
   height: 'auto',
  },
@@ -1309,7 +1310,6 @@ const styles = createCompactStyleSheet({
   },
   commentCardMedia: {
     width: '100%',
-    height: 80,
     borderRadius: 10,
     overflow: 'hidden',
     marginBottom: 4,

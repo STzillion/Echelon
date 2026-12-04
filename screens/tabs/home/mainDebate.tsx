@@ -79,20 +79,6 @@ interface ExchangeItem {
   roundNumber: number;
 }
 
-function formatExchangeDate(dateString?: string) {
-  if (!dateString) return '';
-  const date = new Date(dateString);
-  const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-  const month = months[date.getMonth()];
-  const day = date.getDate();
-  let hours = date.getHours();
-  const minutes = date.getMinutes().toString().padStart(2, '0');
-  const ampm = hours >= 12 ? 'PM' : 'AM';
-  hours = hours % 12;
-  hours = hours ? hours : 12;
-  return `${month} ${day}, ${hours}:${minutes} ${ampm}`;
-}
-
 function timeAgo(dateString: string) {
   const now = new Date();
   const date = new Date(dateString);
@@ -105,6 +91,49 @@ function timeAgo(dateString: string) {
   const diffDay = Math.floor(diffHr / 24);
   if (diffDay < 7) return `${diffDay}d`;
   return `${Math.floor(diffDay / 7)}w`;
+}
+
+function RoundedMediaImage({ uri, maxHeight }: { uri: string; maxHeight: number }) {
+  const [containerWidth, setContainerWidth] = useState(0);
+  const [aspectRatio, setAspectRatio] = useState<number | null>(null);
+  const responsiveMaxHeight = Platform.OS === 'web' && containerWidth > 0
+    ? Math.max(maxHeight, Math.min(420, containerWidth * 0.75))
+    : maxHeight;
+  const imageWidth = aspectRatio && containerWidth > 0
+    ? Math.min(containerWidth, responsiveMaxHeight * aspectRatio)
+    : containerWidth;
+  const imageHeight = aspectRatio && imageWidth > 0 ? imageWidth / aspectRatio : responsiveMaxHeight;
+
+  return (
+    <View
+      onLayout={({ nativeEvent }) => setContainerWidth(nativeEvent.layout.width)}
+      style={{
+        width: '100%',
+        height: aspectRatio ? imageHeight : responsiveMaxHeight,
+        marginTop: 8,
+        alignItems: 'center',
+        justifyContent: 'center',
+        borderRadius: 10,
+        overflow: 'hidden',
+      }}
+    >
+      <Image
+        source={{ uri }}
+        onLoad={({ nativeEvent }) => {
+          const source = nativeEvent?.source;
+          if (source?.width > 0 && source?.height > 0) {
+            setAspectRatio(source.width / source.height);
+          }
+        }}
+        style={{
+          width: imageWidth > 0 ? imageWidth : '100%',
+          height: imageHeight,
+          borderRadius: 10,
+        }}
+        resizeMode="contain"
+      />
+    </View>
+  );
 }
 
 function createCommentMediaFilename(extension: 'jpg' | 'mp4') {
@@ -901,28 +930,49 @@ export default function MainDebateScreen() {
 
   const isLiked = Boolean(rootPost?.likes?.some((like) => like.user_id === currentUser?.id));
 
+  const setCommentLiked = (commentId: string, userId: string, liked: boolean) => {
+    updateComment(commentId, (current) => {
+      const currentLikes = current.likes ?? [];
+      const alreadyLiked = currentLikes.some((item) => item.user_id === userId);
+      if (liked === alreadyLiked) return current;
+
+      return {
+        ...current,
+        likes: liked
+          ? [...currentLikes, { user_id: userId }]
+          : currentLikes.filter((item) => item.user_id !== userId),
+      };
+    });
+  };
+
   const addCommentLike = async (comment: CommentItem) => {
     if (!currentUser?.id) return;
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+    setCommentLiked(comment.id, currentUser.id, true);
     const { error } = await supabase.from('Like').insert({
       user_id: currentUser.id,
       comment_id: comment.id,
       post_text: comment.text || '',
     });
-    if (error) console.error('Error liking comment:', error);
-    else await refetchComments();
+    if (error) {
+      setCommentLiked(comment.id, currentUser.id, false);
+      console.error('Error liking comment:', error);
+    }
   };
 
   const removeCommentLike = async (comment: CommentItem) => {
     if (!currentUser?.id) return;
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+    setCommentLiked(comment.id, currentUser.id, false);
     const { error } = await supabase
       .from('Like')
       .delete()
       .eq('user_id', currentUser.id)
       .eq('comment_id', comment.id);
-    if (error) console.error('Error unliking comment:', error);
-    else await refetchComments();
+    if (error) {
+      setCommentLiked(comment.id, currentUser.id, true);
+      console.error('Error unliking comment:', error);
+    }
   };
 
   const setCommentReposted = (commentId: string, userId: string, reposted: boolean) => {
@@ -1002,7 +1052,6 @@ export default function MainDebateScreen() {
         Alert.alert('Repost failed', 'Could not add this comment repost to the home feed.');
       }
     }
-    await refetchComments();
   };
 
   const removeCommentRepost = async (comment: CommentItem) => {
@@ -1023,7 +1072,6 @@ export default function MainDebateScreen() {
         .eq('source_comment_id', comment.id)
         .eq('repost_user_id', currentUser.id);
       if (postError) console.error('Error removing comment repost post:', postError);
-      await refetchComments();
     }
   };
 
@@ -1401,10 +1449,9 @@ export default function MainDebateScreen() {
                 />
               </View>
             ) : (
-              <Image
-                source={{ uri: `${process.env.EXPO_PUBLIC_SUPABASE_URL}/storage/v1/object/public/files/${comment.speaker_id}/${comment.file}` }}
-                style={styles.commentMedia}
-                resizeMode="contain"
+              <RoundedMediaImage
+                uri={`${process.env.EXPO_PUBLIC_SUPABASE_URL}/storage/v1/object/public/files/${comment.speaker_id}/${comment.file}`}
+                maxHeight={180}
               />
             )
           ) : null}
@@ -1619,11 +1666,6 @@ export default function MainDebateScreen() {
   const isNewCommentDisabled =
     (!newCommentText.trim() && !newCommentPhoto && !newCommentVideo) || isSubmittingComment;
 
-  const handleNewCommentTypeSelection = () => {
-    if (isNewCommentDisabled) return;
-    setShowCommentTypeSelection(true);
-  };
-
   const chooseCommentType = (isDebatable: boolean) => {
     setShowCommentTypeSelection(false);
     if (pendingReplyTarget) {
@@ -1632,10 +1674,7 @@ export default function MainDebateScreen() {
       setPendingReplyTarget(null);
       setReplyMode(isDebatable ? 'debate' : 'comment');
       requestAnimationFrame(() => newCommentInputRef.current?.focus());
-      return;
     }
-
-    void submitNewComment(isDebatable);
   };
 
   const handleComposerSubmit = () => {
@@ -1644,7 +1683,7 @@ export default function MainDebateScreen() {
       void submitNewComment(replyMode === 'debate');
       return;
     }
-    handleNewCommentTypeSelection();
+    void submitNewComment(false);
   };
 
   const replyingToComment = replyingTo
@@ -1821,12 +1860,9 @@ export default function MainDebateScreen() {
                           />
                         </View>
                       ) : (
-                        <Image
-                          source={{
-                            uri: `${process.env.EXPO_PUBLIC_SUPABASE_URL}/storage/v1/object/public/files/${debateTargetComment.speaker_id}/${debateTargetComment.file}`,
-                          }}
-                          style={styles.debateTargetMedia}
-                          resizeMode="cover"
+                        <RoundedMediaImage
+                          uri={`${process.env.EXPO_PUBLIC_SUPABASE_URL}/storage/v1/object/public/files/${debateTargetComment.speaker_id}/${debateTargetComment.file}`}
+                          maxHeight={180}
                         />
                       )
                     ) : null}
@@ -1851,74 +1887,66 @@ export default function MainDebateScreen() {
                 >
                   {/* Render existing exchanges */}
                   {exchanges.map((item, index) => {
-                    const isOpCard = item.side === 'root';
                     return (
-                      <View key={item.id} style={[styles.cardWrapper, { width: screenWidth }, Platform.OS === 'web' && styles.webCardWrapper]}>
-                        <View
-                          style={[
-                            styles.debateCard,
-                            Platform.OS === 'web' && styles.webDebateCard,
-                            isOpCard ? styles.opCardBorder : styles.challengerCardBorder,
-                          ]}
-                        >
-                          {Platform.OS !== 'web' ? (
-                            <BlurView intensity={24} tint="dark" style={StyleSheet.absoluteFill} />
-                          ) : null}
-                          <LinearGradient
-                            colors={['rgba(255, 255, 255, 0.03)', 'rgba(0, 0, 0, 0.3)']}
-                            style={StyleSheet.absoluteFill}
-                            pointerEvents="none"
-                          />
-
-                          {/* Author info */}
-                          <View style={styles.cardHeader}>
-                            <View style={styles.cardAuthorRow}>
-                              <Text style={[styles.cardAuthorName, Platform.OS === 'web' && styles.webCardAuthorName]}>{item.speakerName}</Text>
-                              <View
-                                style={[
-                                  styles.cardSideTag,
-                                  isOpCard ? styles.cardSideTagOp : styles.cardSideTagChallenger,
-                                ]}
-                              >
-                                <Text
+                      <View key={item.id} style={[styles.cardWrapper, styles.nonDebateCardWrapper, { width: screenWidth }, Platform.OS === 'web' && styles.webCardWrapper]}>
+                        <View style={styles.nonDebatePost}>
+                          <View style={[styles.exchangeContentPanel, Platform.OS === 'web' && styles.webExchangeContentPanel]}>
+                            <View style={[styles.nonDebateAuthorRow, Platform.OS === 'web' && styles.webNonDebateAuthorRow]}>
+                              {item.avatar ? (
+                                <Image
+                                  source={{
+                                    uri: `${process.env.EXPO_PUBLIC_SUPABASE_URL}/storage/v1/object/public/files/${item.speakerId}/${item.avatar}`,
+                                  }}
+                                  style={[styles.nonDebateAvatar, Platform.OS === 'web' && styles.webNonDebateAvatar]}
+                                />
+                              ) : (
+                                <View style={[styles.nonDebateAvatarFallback, Platform.OS === 'web' && styles.webNonDebateAvatar]}>
+                                  <Text style={[styles.nonDebateAvatarText, Platform.OS === 'web' && styles.webNonDebateAvatarText]}>
+                                    {item.speakerName?.[0]?.toUpperCase() || '?'}
+                                  </Text>
+                                </View>
+                              )}
+                              <Text style={[styles.nonDebateAuthorName, Platform.OS === 'web' && styles.webNonDebateAuthorName]}>{item.speakerName}</Text>
+                              <Text style={[styles.nonDebateTimestamp, Platform.OS === 'web' && styles.webNonDebateTimestamp]}>{timeAgo(item.createdAt)}</Text>
+                              {debate ? (
+                                <View
                                   style={[
-                                    styles.cardSideTagText,
-                                    isOpCard ? { color: '#c084fc' } : { color: '#22d3ee' },
+                                    styles.exchangeSideTag,
+                                    item.side === 'root' ? styles.exchangeSideTagOriginal : styles.exchangeSideTagCounter,
                                   ]}
                                 >
-                                  {isOpCard ? 'ORIGINAL' : 'COUNTER'}
-                                </Text>
-                              </View>
+                                  <Text
+                                    style={[
+                                      styles.exchangeSideTagText,
+                                      item.side === 'root' ? styles.exchangeSideTagOriginalText : styles.exchangeSideTagCounterText,
+                                    ]}
+                                  >
+                                    {item.side === 'root' ? 'ORIGINAL' : 'COUNTER'}
+                                  </Text>
+                                </View>
+                              ) : null}
                             </View>
-                          </View>
-
-                          {/* Body text */}
-                          <Text style={[styles.cardBodyText, Platform.OS === 'web' && styles.webCardBodyText]}>{item.text}</Text>
-
-                          {/* Optional Media */}
-                          {item.file ? (
-                            item.file.endsWith('.mp4') ? (
-                              <View style={[styles.cardMediaContainer, Platform.OS === 'web' && styles.webCardMedia]}>
-                                <PostVideo
+                            {item.text ? (
+                              <Text style={[styles.nonDebateBodyText, Platform.OS === 'web' && styles.webNonDebateBodyText]}>
+                                {item.text}
+                              </Text>
+                            ) : null}
+                            {item.file ? (
+                              item.file.endsWith('.mp4') ? (
+                                <View style={styles.nonDebateMedia}>
+                                  <PostVideo
+                                    uri={`${process.env.EXPO_PUBLIC_SUPABASE_URL}/storage/v1/object/public/files/${item.speakerId}/${item.file}`}
+                                    isVisible={activeIndex === index}
+                                  />
+                                </View>
+                              ) : (
+                                <RoundedMediaImage
                                   uri={`${process.env.EXPO_PUBLIC_SUPABASE_URL}/storage/v1/object/public/files/${item.speakerId}/${item.file}`}
-                                  isVisible={activeIndex === index}
+                                  maxHeight={200}
                                 />
-                              </View>
-                            ) : (
-                              <Image
-                                source={{
-                                  uri: `${process.env.EXPO_PUBLIC_SUPABASE_URL}/storage/v1/object/public/files/${item.speakerId}/${item.file}`,
-                                }}
-                                style={[styles.cardMediaImage, Platform.OS === 'web' && styles.webCardMedia]}
-                                resizeMode="cover"
-                              />
-                            )
-                          ) : null}
-
-                          {/* Timestamp at bottom */}
-                          <Text style={styles.cardTimestamp}>
-                            {formatExchangeDate(item.createdAt)}
-                          </Text>
+                              )
+                            ) : null}
+                          </View>
                         </View>
                       </View>
                     );
@@ -2373,7 +2401,7 @@ export default function MainDebateScreen() {
                           : replyingToDebate
                             ? 'Respond'
                             : replyingTo
-                            ? replyMode === 'debate' ? 'Start debate' : 'Reply'
+                            ? replyMode === 'debate' ? 'Refute' : 'Reply'
                             : 'Post'}
                       </Text>
                     </Pressable>
@@ -2385,27 +2413,21 @@ export default function MainDebateScreen() {
               transparent
               animationType="fade"
               visible={showCommentTypeSelection}
-              onRequestClose={() => setShowCommentTypeSelection(false)}
+              onRequestClose={() => {
+                setShowCommentTypeSelection(false);
+                setPendingReplyTarget(null);
+              }}
               statusBarTranslucent
             >
               <View style={styles.commentTypeModalBackdrop}>
                 <View style={styles.commentTypeModal}>
-                  <Text style={styles.commentTypeTitle}>
-                    {pendingReplyTarget || replyingTo ? 'Reply type' : 'Comment type'}
-                  </Text>
-                  <Text style={styles.commentTypeDescription}>
-                    {pendingReplyTarget || replyingTo
-                      ? 'Post a reply or start a debate from this comment?'
-                      : 'Post a comment or start a debate from this post?'}
-                  </Text>
                   <Pressable
                     onPress={() => chooseCommentType(false)}
                     style={styles.commentTypeOption}
                     accessibilityRole="button"
                   >
-                    <MessageCircle size={scaleMainDebateUiSize(17)} color="#22d3ee" />
                     <Text style={styles.commentTypeOptionText}>
-                      {pendingReplyTarget || replyingTo ? 'Post reply' : 'Post comment'}
+                      Reply
                     </Text>
                   </Pressable>
                   <Pressable
@@ -2413,11 +2435,13 @@ export default function MainDebateScreen() {
                     style={styles.commentTypeOption}
                     accessibilityRole="button"
                   >
-                    <Swords size={scaleMainDebateUiSize(17)} color="#fbbf24" />
-                    <Text style={styles.commentTypeOptionText}>Start debate</Text>
+                    <Text style={styles.commentTypeOptionText}>Refute</Text>
                   </Pressable>
                   <Pressable
-                    onPress={() => setShowCommentTypeSelection(false)}
+                    onPress={() => {
+                      setShowCommentTypeSelection(false);
+                      setPendingReplyTarget(null);
+                    }}
                     style={styles.commentTypeCancel}
                     accessibilityRole="button"
                   >
@@ -2522,9 +2546,8 @@ const styles = createCompactStyleSheet(
   },
   debateTargetMedia: {
     width: '100%',
-    height: 180,
     marginTop: 8,
-    borderRadius: 8,
+    borderRadius: 10,
     overflow: 'hidden',
   },
   horizontalScrollView: {
@@ -2545,6 +2568,116 @@ const styles = createCompactStyleSheet(
   webCardWrapper: {
     alignSelf: 'flex-start',
     justifyContent: 'flex-start',
+  },
+  nonDebateCardWrapper: {
+    alignItems: 'stretch',
+  },
+  nonDebatePost: {
+    width: '100%',
+  },
+  nonDebateAuthorRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginBottom: 10,
+  },
+  webNonDebateAuthorRow: {
+    marginBottom: 8,
+  },
+  exchangeSideTag: {
+    marginLeft: 'auto',
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 6,
+  },
+  exchangeSideTagOriginal: {
+    backgroundColor: 'rgba(168, 85, 247, 0.15)',
+  },
+  exchangeSideTagCounter: {
+    backgroundColor: 'rgba(34, 211, 238, 0.15)',
+  },
+  exchangeSideTagText: {
+    fontSize: 10,
+    fontWeight: '800',
+    letterSpacing: 0.6,
+  },
+  exchangeSideTagOriginalText: {
+    color: '#c084fc',
+  },
+  exchangeSideTagCounterText: {
+    color: '#22d3ee',
+  },
+  nonDebateAvatar: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    marginRight: 8,
+  },
+  webNonDebateAvatar: {
+    width: 30,
+    height: 30,
+    borderRadius: 15,
+    marginRight: 6,
+  },
+  nonDebateAvatarFallback: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    marginRight: 8,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: '#444',
+  },
+  nonDebateAvatarText: {
+    color: '#fff',
+    fontSize: 14,
+    fontWeight: '700',
+  },
+  webNonDebateAvatarText: {
+    fontSize: 12,
+  },
+  nonDebateAuthorName: {
+    color: '#fff',
+    fontSize: 15,
+    fontWeight: '700',
+  },
+  webNonDebateAuthorName: {
+    fontSize: 13,
+    fontWeight: '500',
+  },
+  nonDebateTimestamp: {
+    color: '#888',
+    fontSize: 12,
+    marginLeft: 6,
+  },
+  webNonDebateTimestamp: {
+    fontSize: 11,
+    marginLeft: 4,
+  },
+  nonDebateBodyText: {
+    color: '#fff',
+    fontSize: 15,
+    lineHeight: 21,
+  },
+  webNonDebateBodyText: {
+    fontSize: 12.5,
+    lineHeight: 1.36,
+  },
+  exchangeContentPanel: {
+    padding: 12,
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: 'rgba(255, 255, 255, 0.12)',
+    backgroundColor: '#181818',
+  },
+  webExchangeContentPanel: {
+    padding: 10,
+    borderRadius: 12,
+  },
+  nonDebateMedia: {
+    width: '100%',
+    borderRadius: 10,
+    marginTop: 8,
+    overflow: 'hidden',
   },
   debateCard: {
     width: '100%',
@@ -2946,10 +3079,9 @@ const styles = createCompactStyleSheet(
   },
   commentMedia: {
     width: '100%',
-    height: 42,
-    borderRadius: 6,
+    borderRadius: 10,
     overflow: 'hidden',
-    marginBottom: 0,
+    marginTop: 8,
   },
   noCommentsText: {
     color: '#71767b',
@@ -2968,14 +3100,14 @@ const styles = createCompactStyleSheet(
     flex: 1,
     justifyContent: 'center',
     alignItems: 'center',
-    padding: 24,
+    padding: 16,
     backgroundColor: 'rgba(0, 0, 0, 0.72)',
   },
   commentTypeModal: {
     width: '100%',
-    maxWidth: 360,
-    padding: 20,
-    borderRadius: 16,
+    maxWidth: 220,
+    padding: 8,
+    borderRadius: 18,
     borderWidth: 1,
     borderColor: '#333',
     backgroundColor: '#181818',
@@ -2993,14 +3125,13 @@ const styles = createCompactStyleSheet(
     marginBottom: 16,
   },
   commentTypeOption: {
-    minHeight: 48,
-    flexDirection: 'row',
+    minHeight: 40,
+    justifyContent: 'center',
     alignItems: 'center',
-    gap: 12,
-    paddingHorizontal: 12,
-    borderRadius: 10,
+    paddingHorizontal: 10,
+    borderRadius: 14,
     backgroundColor: '#222',
-    marginTop: 8,
+    marginTop: 4,
   },
   commentTypeOptionText: {
     color: '#fff',

@@ -1,6 +1,6 @@
 import { VideoView, useVideoPlayer } from 'expo-video';
 import { useEffect, useState } from 'react';
-import { Pressable, View } from 'react-native';
+import { Platform, Pressable, View } from 'react-native';
 import { createCompactStyleSheet } from '@/lib/compact-ui';
 
 interface SocialVideoPlayerProps {
@@ -44,26 +44,23 @@ export function PostVideo({ uri, isVisible }: SocialVideoPlayerProps) {
     setIsMuted(!isMuted);
   };
 
-  function getVideoStyle(aspectRatio: number | null): import("react-native").StyleProp<import("react-native").ViewStyle> {
-    if (!aspectRatio) {
-      return styles.video;
-    }
-    return [styles.video, { aspectRatio }];
-  }
-
   function getContainerStyle(aspectRatio: number | null): import("react-native").StyleProp<import("react-native").ViewStyle> {
-    if (!aspectRatio) {
+    const displayAspectRatio = aspectRatio ?? (Platform.OS === 'web' ? 16 / 9 : null);
+    if (!displayAspectRatio) {
       return {};
     }
-    return { height: undefined, aspectRatio };
+    return {
+      height: Platform.OS === 'web' ? 'auto' : undefined,
+      aspectRatio: displayAspectRatio,
+    };
   }
 
   return (
     <View style={[styles.container, getContainerStyle(aspectRatio)]}>
-      <Pressable onPress={() => setShowControls(true)}>
+      <Pressable onPress={() => setShowControls(true)} style={styles.videoPressable}>
         <VideoView
           player={player}
-          style={getVideoStyle(aspectRatio)}
+          style={styles.video}
           contentFit="contain"
           nativeControls={showControls}
         />
@@ -81,8 +78,14 @@ export function PostVideo({ uri, isVisible }: SocialVideoPlayerProps) {
 const styles = createCompactStyleSheet({
   container: {
     width: '100%',
-    height: 300,
+    height: Platform.OS === 'web' ? 'auto' : 300,
     position: 'relative',
+    borderRadius: 12,
+    overflow: 'hidden',
+  },
+  videoPressable: {
+    width: '100%',
+    height: '100%',
     borderRadius: 12,
     overflow: 'hidden',
   },
