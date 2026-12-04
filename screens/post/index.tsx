@@ -15,7 +15,7 @@ import { router, useLocalSearchParams } from 'expo-router';
 import { useVideoPlayer, VideoView } from 'expo-video';
 import { Camera, Hash, Images, VideoIcon, X } from 'lucide-react-native';
 import React, { useState } from 'react';
-import { Alert, Image, Keyboard, KeyboardAvoidingView, Platform, TouchableWithoutFeedback, View, } from 'react-native';
+import { Alert, Image, Keyboard, KeyboardAvoidingView, Platform, ScrollView, TouchableWithoutFeedback, View, } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { createCompactStyleSheet } from '@/lib/compact-ui';
 import Input from './input';
@@ -319,8 +319,15 @@ export default () => {
             </HStack>
 
             {/* Main content */}
-            <VStack style={styles.body}>
-              <HStack style={styles.composeRow}>
+            <ScrollView
+              style={{ flex: 1 }}
+              contentContainerStyle={{ flexGrow: 1 }}
+              keyboardShouldPersistTaps="handled"
+              keyboardDismissMode="on-drag"
+              showsVerticalScrollIndicator={false}
+            >
+              <VStack style={styles.body}>
+                <HStack style={styles.composeRow}>
                 {(user as any)?.avatar ? (
                   <Image
                     source={{ uri:  `${process.env.EXPO_PUBLIC_SUPABASE_URL}/storage/v1/object/public/files/${(user as any)?.id}/${(user as any)?.avatar}` }}
@@ -424,8 +431,9 @@ export default () => {
                     ))}
                   </HStack>
                 </VStack>
-              </HStack>
-            </VStack>
+                </HStack>
+              </VStack>
+            </ScrollView>
 
             {/* Post Button */}
             <HStack style={styles.footerRow}>
@@ -498,7 +506,7 @@ const styles = createCompactStyleSheet({
   },
 
   body: {
-    flex: 1,
+    flexGrow: 1,
     paddingHorizontal: 16,
     paddingTop: 12,
   },
@@ -616,6 +624,7 @@ const styles = createCompactStyleSheet({
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
+    flexShrink: 0,
     paddingHorizontal: 16,
     paddingBottom: 16,
   },
