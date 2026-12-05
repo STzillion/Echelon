@@ -116,6 +116,9 @@ export default function HomeScreen() {
   const { posts, refetch } = usedPosts();
   const [debates, setDebates] = React.useState<any[]>([]);
   const [rootPosts, setRootPosts] = React.useState<Post[]>([]);
+  const [rankedPostLikes, setRankedPostLikes] = React.useState<
+    Record<string, NonNullable<Post['likes']>>
+  >({});
   const [repostRows, setRepostRows] = React.useState<any[]>([]);
   const [commentContext, setCommentContext] = React.useState<{ comments: any[]; posts: Record<string, any> }>({
     comments: [],
@@ -125,6 +128,7 @@ export default function HomeScreen() {
   const [hasMoreFeed, setHasMoreFeed] = React.useState(true);
   const [isLoadingMore, setIsLoadingMore] = React.useState(false);
   const [refreshing, setRefreshing] = React.useState(false);
+  const pendingLikePostIds = React.useRef(new Set<string>());
   const Image_Url = `${process.env.EXPO_PUBLIC_SUPABASE_URL}/storage/v1/object/public/files/`;
   
 
@@ -242,49 +246,88 @@ const toggleFollow = async (targetUserId: string) => {
   
 
  const AddLike = async (postId: string) => {
-  Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+   if (!currentUser?.id || pendingLikePostIds.current.has(postId)) return;
+   const post = rootPosts.find((rootPost) => rootPost.id === postId);
+   if (post?.likes?.some((like) => like.user_id === currentUser.id)) return;
+
+   const optimisticLike = { user_id: currentUser.id, created_at: new Date().toISOString() };
+   pendingLikePostIds.current.add(postId);
+   Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+   setRootPosts((currentPosts) => currentPosts.map((rootPost) =>
+     rootPost.id === postId
+       ? { ...rootPost, likes: [...(rootPost.likes || []), optimisticLike] }
+       : rootPost
+   ));
+
    try {
-     const { data, error } = await supabase.from('Like').insert({
-       user_id: currentUser?.id,
+     const { error } = await supabase.from('Like').insert({
+       user_id: currentUser.id,
        post_id: postId,
-       post_text: rootPosts.find((post) => post.id === postId)?.text || '',
+       post_text: post?.text || '',
      });
      if (error) {
-       console.log('Error adding like:', error);
-     } else {
+       console.error('Error adding like:', error);
        setRootPosts((currentPosts) => currentPosts.map((post) =>
          post.id === postId
-           ? {
-               ...post,
-               likes: [...(post.likes || []), { user_id: currentUser.id, created_at: new Date().toISOString() }],
-             }
+           ? { ...post, likes: (post.likes || []).filter((like) =>
+               like.user_id !== optimisticLike.user_id || like.created_at !== optimisticLike.created_at
+             ) }
            : post
        ));
      }
    } catch (err) {
      console.error('Exception adding like:', err);
+     setRootPosts((currentPosts) => currentPosts.map((post) =>
+       post.id === postId
+         ? { ...post, likes: (post.likes || []).filter((like) =>
+             like.user_id !== optimisticLike.user_id || like.created_at !== optimisticLike.created_at
+           ) }
+         : post
+     ));
+   } finally {
+     pendingLikePostIds.current.delete(postId);
    }
  }
 
  const RemoveLike = async (postId: string) => {
+   if (!currentUser?.id || pendingLikePostIds.current.has(postId)) return;
+   const removedLike = rootPosts
+     .find((post) => post.id === postId)
+     ?.likes?.find((like) => like.user_id === currentUser.id);
+   if (!removedLike) return;
+
+   pendingLikePostIds.current.add(postId);
    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-     try {
-       const { data, error } = await supabase.from('Like').delete().eq('user_id', currentUser?.id).eq('post_id', postId);
-       if (error) {
-         console.log('Error removing like:', error);
-       } else {
-         setRootPosts((currentPosts) => currentPosts.map((post) =>
-           post.id === postId
-             ? {
-                 ...post,
-                 likes: (post.likes || []).filter((like) => like.user_id !== currentUser.id),
-               }
-             : post
-         ));
-       }
-     } catch (err) {
-       console.error('Exception removing like:', err);
+   setRootPosts((currentPosts) => currentPosts.map((post) =>
+     post.id === postId
+       ? { ...post, likes: (post.likes || []).filter((like) => like.user_id !== currentUser.id) }
+       : post
+   ));
+
+   try {
+     const { error } = await supabase
+       .from('Like')
+       .delete()
+       .eq('user_id', currentUser.id)
+       .eq('post_id', postId);
+     if (error) {
+       console.error('Error removing like:', error);
+       setRootPosts((currentPosts) => currentPosts.map((post) =>
+         post.id === postId && !post.likes?.some((like) => like.user_id === currentUser.id)
+           ? { ...post, likes: [...(post.likes || []), removedLike] }
+           : post
+       ));
      }
+   } catch (err) {
+     console.error('Exception removing like:', err);
+     setRootPosts((currentPosts) => currentPosts.map((post) =>
+       post.id === postId && !post.likes?.some((like) => like.user_id === currentUser.id)
+         ? { ...post, likes: [...(post.likes || []), removedLike] }
+         : post
+     ));
+   } finally {
+     pendingLikePostIds.current.delete(postId);
+   }
  }
 const RemoveRepost = async (orig: Post) => {
   try {
@@ -531,6 +574,12 @@ const RemoveRepost = async (orig: Post) => {
     }
 
     const fetchedRoots = (rootData || []) as Post[];
+    setRankedPostLikes((currentLikes) => {
+      const fetchedLikes = Object.fromEntries(
+        fetchedRoots.map((post) => [post.id, post.likes ?? []])
+      );
+      return reset ? fetchedLikes : { ...currentLikes, ...fetchedLikes };
+    });
     const nextRoots = reset
       ? fetchedRoots
       : [...rootPosts, ...fetchedRoots.filter(
@@ -660,7 +709,7 @@ const RemoveRepost = async (orig: Post) => {
       const sourcePostId = post.parent_id ?? post.id;
       const sourcePost = rootPostsById.get(sourcePostId) ?? post;
       const signals: ActivitySignal[] = [
-        ...(sourcePost.likes ?? []).map((like) => ({
+        ...(rankedPostLikes[sourcePostId] ?? sourcePost.likes ?? []).map((like) => ({
           created_at: like.created_at,
           weight: ActivityWeight.like,
         })),
@@ -723,7 +772,7 @@ const RemoveRepost = async (orig: Post) => {
       });
 
     return [...featuredOwnPosts, ...activityRankedPosts];
-  }, [rootPosts, repostRows, sortedPosts, commentContext, currentUser?.id]);
+  }, [rootPosts, rankedPostLikes, repostRows, sortedPosts, commentContext, currentUser?.id]);
 
 
 
