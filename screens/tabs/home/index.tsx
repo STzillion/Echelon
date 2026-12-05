@@ -61,6 +61,19 @@ type AvatarProfile = {
   avatar?: string | null;
 };
 
+function isRecentOwnRootPost(post: Post, userId: string | undefined, now: number) {
+  const locallyCreatedAt = post.locallyCreatedAt;
+  const createdLocallyRecently = locallyCreatedAt !== undefined
+    && Number.isFinite(locallyCreatedAt)
+    && isRecentAuthorContent(new Date(locallyCreatedAt).toISOString(), now);
+
+  return post.user_id === userId
+    && !post.parent_id
+    && !post.repost_user_id
+    && !post.source_comment_id
+    && (createdLocallyRecently || isRecentAuthorContent(post.created_at, now));
+}
+
 function ProfileAvatar({
   profile,
   imageStyle,
@@ -597,10 +610,26 @@ const RemoveRepost = async (orig: Post) => {
   const regex = /(#\w+)|(@\w+)|([^#@]+)/g;
 
   const sortedPosts = React.useMemo(() => {
-    return [...rootPosts].sort(
+    const now = Date.now();
+    const postsById = new Map<string, Post>();
+    rootPosts.forEach((post) => postsById.set(post.id, post));
+    (posts ?? [])
+      .filter((post) => isRecentOwnRootPost(post, currentUser?.id, now))
+      .forEach((post) => {
+        const existingPost = postsById.get(post.id);
+        if (existingPost) {
+          if (post.locallyCreatedAt !== undefined && existingPost.locallyCreatedAt === undefined) {
+            postsById.set(post.id, { ...existingPost, locallyCreatedAt: post.locallyCreatedAt });
+          }
+        } else {
+          postsById.set(post.id, post);
+        }
+      });
+
+    return [...postsById.values()].sort(
       (a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime()
     );
-  }, [rootPosts]);
+  }, [rootPosts, posts, currentUser?.id]);
 
 
   const feedPosts = React.useMemo(() => {
@@ -623,14 +652,9 @@ const RemoveRepost = async (orig: Post) => {
       .filter(Boolean) as Post[];
 
     const now = Date.now();
-    const newestOwnPost = rootPosts
-      .filter((post) =>
-        post.user_id === currentUser?.id &&
-        !post.repost_user_id &&
-        !post.source_comment_id &&
-        isRecentAuthorContent(post.created_at, now)
-      )
-      .sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at))[0];
+    const featuredOwnPostIds = new Set(rootPosts
+      .filter((post) => isRecentOwnRootPost(post, currentUser?.id, now))
+      .map((post) => post.id));
 
     const getPostActivityScore = (post: Post) => {
       const sourcePostId = post.parent_id ?? post.id;
@@ -685,19 +709,20 @@ const RemoveRepost = async (orig: Post) => {
       return getActivityScore(sourcePost.created_at, signals, now);
     };
 
-    return [...rootPosts, ...repostItems]
-      .filter((post) => !(post.source_comment_id && post.repost_user_id === currentUser?.id))
-      .sort(
-        (a, b) => {
-          const aIsNewestOwnPost = a.id === newestOwnPost?.id;
-          const bIsNewestOwnPost = b.id === newestOwnPost?.id;
-          if (aIsNewestOwnPost !== bIsNewestOwnPost) return aIsNewestOwnPost ? -1 : 1;
+    const eligiblePosts = [...rootPosts, ...repostItems]
+      .filter((post) => !(post.source_comment_id && post.repost_user_id === currentUser?.id));
+    const featuredOwnPosts = eligiblePosts
+      .filter((post) => featuredOwnPostIds.has(post.id))
+      .sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at));
+    const activityRankedPosts = eligiblePosts
+      .filter((post) => !featuredOwnPostIds.has(post.id))
+      .sort((a, b) => {
+        const activityDifference = getPostActivityScore(b) - getPostActivityScore(a);
+        if (activityDifference !== 0) return activityDifference;
+        return Date.parse(b.created_at) - Date.parse(a.created_at);
+      });
 
-          const activityDifference = getPostActivityScore(b) - getPostActivityScore(a);
-          if (activityDifference !== 0) return activityDifference;
-          return Date.parse(b.created_at) - Date.parse(a.created_at);
-        }
-      );
+    return [...featuredOwnPosts, ...activityRankedPosts];
   }, [rootPosts, repostRows, sortedPosts, commentContext, currentUser?.id]);
 
 

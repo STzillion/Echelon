@@ -15,6 +15,7 @@ export type Post = {
   debate_side?: string | null;
   repost_user_id?: string | null;
   source_comment_id?: string | null;
+  locallyCreatedAt?: number;
   isDebate?: boolean | null;
   user?: User;
   repost_user?: {
@@ -66,11 +67,12 @@ export const PostsProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
   // Optimistically update posts list in Query cache
   const addPost = (post: Post) => {
+    const locallyCreatedPost = { ...post, locallyCreatedAt: Date.now() };
     queryClient.setQueryData(['posts'], (old: Post[] | undefined) => {
       if (old) {
-        return [post, ...old];
+        return [locallyCreatedPost, ...old];
       } else {
-        return [post];
+        return [locallyCreatedPost];
       }
     });
   };

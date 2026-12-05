@@ -24,7 +24,18 @@ export const usePosts = () => {
   const queryClient = useQueryClient();
   const { data, isLoading, error, refetch } = useQuery<Post[], Error>({
     queryKey: ['posts'],
-    queryFn: () => getPosts(),
+    queryFn: async () => {
+      const fetchedPosts = await getPosts();
+      const cachedPosts = queryClient.getQueryData<Post[]>(['posts']) ?? [];
+      const cachedById = new Map(cachedPosts.map((post) => [post.id, post]));
+
+      return fetchedPosts.map((post) => {
+        const cachedPost = cachedById.get(post.id);
+        return cachedPost?.locallyCreatedAt === undefined
+          ? post
+          : { ...post, locallyCreatedAt: cachedPost.locallyCreatedAt };
+      });
+    },
     select: (posts) => {
       const previousPosts = queryClient.getQueryData<Post[]>(['posts']);
       if (!previousPosts?.length) return posts;
@@ -33,10 +44,14 @@ export const usePosts = () => {
 
       return posts.map((post) => {
         const previousPost = previousMap.get(post.id);
-        if (previousPost?.isDebate != null) {
-          return { ...post, isDebate: previousPost.isDebate };
-        }
-        return post;
+        if (!previousPost) return post;
+        return {
+          ...post,
+          ...(previousPost.isDebate != null ? { isDebate: previousPost.isDebate } : {}),
+          ...(previousPost.locallyCreatedAt !== undefined
+            ? { locallyCreatedAt: previousPost.locallyCreatedAt }
+            : {}),
+        };
       });
     },
   });
