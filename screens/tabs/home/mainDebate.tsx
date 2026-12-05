@@ -337,13 +337,8 @@ function CommentThreadScroller({
   }, [request?.token, request?.offset, slideCount, translateX, width]);
 
   useLayoutEffect(() => {
-    if (
-      Platform.OS === 'web' ||
-      request?.offset === undefined ||
-      !width ||
-      !nativeLayout ||
-      !nativeContentSize
-    ) return;
+    if (Platform.OS === 'web' || request?.offset === undefined) return;
+    if (!width || !nativeLayout || !nativeContentSize) return;
     const offset = request.offset;
     listRef.current?.scrollToOffset({ offset, animated: false });
   }, [
@@ -351,7 +346,6 @@ function CommentThreadScroller({
     nativeLayout,
     request?.token,
     request?.offset,
-    request?.index,
     width,
   ]);
 
@@ -434,6 +428,8 @@ export default function MainDebateScreen() {
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [rootPost, setRootPost] = useState<Post | null>(null);
+  const [acknowledgedCommentJumpId, setAcknowledgedCommentJumpId] = useState<string | null>(null);
+  const [failedCommentJumpId, setFailedCommentJumpId] = useState<string | null>(null);
   const [feedCommentFocus, setFeedCommentFocus] = useState<{
     commentId: string;
     threadRootId: string;
@@ -1140,8 +1136,9 @@ export default function MainDebateScreen() {
   const feedCommentLoadStarted = useRef<string | null>(null);
   const pendingFeedCommentId = useRef<string | null>(null);
   const lastThreadSlideIndices = useRef<Record<string, number>>({});
-  const commentsContainerOffset = useRef(0);
+  const commentsContainerOffset = useRef<number | null>(null);
   const commentThreadOffsets = useRef<Record<string, { y: number }>>({});
+  const commentThreadRefs = useRef<Record<string, ComponentRef<typeof View> | null>>({});
   const pendingVerticalThreadScroll = useRef<string | null>(null);
   const pendingVerticalThreadScrollY = useRef<number | null>(null);
   const nativeThreadScrollRetryTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -1153,17 +1150,24 @@ export default function MainDebateScreen() {
 
   const getCommentThreadScrollTarget = useCallback((threadRootId: string) => {
     const threadLayout = commentThreadOffsets.current[threadRootId];
-    if (!threadLayout || !mainScrollViewportHeight.current || !mainScrollContentHeight.current) {
+    const commentsTop = commentsContainerOffset.current;
+    if (
+      !threadLayout ||
+      commentsTop === null ||
+      !mainScrollViewportHeight.current ||
+      !mainScrollContentHeight.current
+    ) {
       return null;
     }
 
-    const threadTop = commentsContainerOffset.current + threadLayout.y;
+    const threadTop = commentsTop + threadLayout.y;
     if (threadTop > mainScrollContentHeight.current) return null;
     const maxScrollY = Math.max(
       0,
       mainScrollContentHeight.current - mainScrollViewportHeight.current
     );
-    return Math.max(0, Math.min(threadTop - 12, maxScrollY));
+    const targetY = Math.max(0, threadTop - 12);
+    return Platform.OS === 'web' ? Math.min(targetY, maxScrollY) : targetY;
   }, []);
 
   const scrollToCommentThread = useCallback((threadRootId: string) => {
@@ -1184,7 +1188,7 @@ export default function MainDebateScreen() {
       const issueScroll = (targetY: number) => {
         if (pendingVerticalThreadScroll.current !== threadRootId || !mainScrollRef.current) return;
         pendingVerticalThreadScrollY.current = targetY;
-        mainScrollRef.current.scrollTo({ y: targetY, animated: true });
+        mainScrollRef.current.scrollTo({ y: targetY, animated: Platform.OS === 'web' });
 
         if (Math.abs(mainScrollOffset.current - targetY) <= 16) {
           pendingVerticalThreadScroll.current = null;
@@ -1194,6 +1198,9 @@ export default function MainDebateScreen() {
             nativeThreadScrollRetryTimer.current = null;
           }
           nativeThreadScrollRetryScheduled.current = false;
+          if (Platform.OS !== 'web' && commentId) {
+            setAcknowledgedCommentJumpId(commentId);
+          }
           return;
         }
 
@@ -1213,17 +1220,41 @@ export default function MainDebateScreen() {
         }
       };
 
-      const targetY = getCommentThreadScrollTarget(threadRootId);
-      if (targetY !== null) issueScroll(targetY);
+      const layoutTargetY = getCommentThreadScrollTarget(threadRootId);
+      if (layoutTargetY === null) return;
+
+      if (Platform.OS === 'web') {
+        issueScroll(layoutTargetY);
+        return;
+      }
+
+      const threadView = commentThreadRefs.current[threadRootId];
+      const scrollContentView = mainScrollRef.current.getInnerViewRef();
+      if (!threadView || !scrollContentView) {
+        issueScroll(layoutTargetY);
+        return;
+      }
+
+      threadView.measureLayout(
+        scrollContentView,
+        (_x, y) => {
+          issueScroll(Math.max(0, y - 12));
+        },
+        () => {
+          console.error('Could not measure the comment thread position:', threadRootId);
+        }
+      );
     });
-  }, [getCommentThreadScrollTarget]);
+  }, [commentId, getCommentThreadScrollTarget]);
 
   const acknowledgeCommentThreadScroll = useCallback((event: NativeSyntheticEvent<NativeScrollEvent>) => {
     const offsetY = event.nativeEvent.contentOffset.y;
     mainScrollOffset.current = offsetY;
     const pendingThreadRootId = pendingVerticalThreadScroll.current;
     const targetY = pendingVerticalThreadScrollY.current;
-    if (!pendingThreadRootId || targetY === null || Math.abs(offsetY - targetY) > 16) return;
+    if (!pendingThreadRootId || targetY === null) return;
+
+    if (Math.abs(offsetY - targetY) > 16) return;
 
     pendingVerticalThreadScroll.current = null;
     pendingVerticalThreadScrollY.current = null;
@@ -1232,7 +1263,10 @@ export default function MainDebateScreen() {
       nativeThreadScrollRetryTimer.current = null;
     }
     nativeThreadScrollRetryScheduled.current = false;
-  }, []);
+    if (Platform.OS !== 'web' && commentId) {
+      setAcknowledgedCommentJumpId(commentId);
+    }
+  }, [commentId]);
 
   const highlightFeedComment = useCallback((commentId: string, threadRootId: string) => {
     if (feedCommentFocusTimer.current) clearTimeout(feedCommentFocusTimer.current);
@@ -1283,7 +1317,6 @@ export default function MainDebateScreen() {
       [threadRootId]: threadComments[boundedIndex]?.id ?? threadRootId,
     }));
   }, [getThreadComments, threadSlideWidth]);
-  //
 
   useEffect(() => {
     Object.entries(pendingThreadTargets.current).forEach(([threadRootId, targetCommentId]) => {
@@ -1322,21 +1355,36 @@ export default function MainDebateScreen() {
   }, [getThreadComments, loadCommentPath, requestThreadScroll]);
 
   useEffect(() => {
-    if (!commentId || loading || !rootPost?.id) return;
+    if (!commentId) return;
+    const targetIsLoaded = (comments ?? []).some((comment) => comment.id === commentId);
+    const canStartNativeJump = Platform.OS !== 'web' && targetIsLoaded;
+    if ((loading && !canStartNativeJump) || !rootPost?.id) {
+      if (!loading && !rootPost?.id && Platform.OS !== 'web') {
+        setFailedCommentJumpId(commentId);
+      }
+      return;
+    }
 
     const requestKey = `${rootPost.id}:${commentId}`;
     if (feedCommentLoadStarted.current === requestKey) return;
 
     feedCommentLoadStarted.current = requestKey;
     pendingFeedCommentId.current = commentId;
-    const targetIsLoaded = (comments ?? []).some((comment) => comment.id === commentId);
     if (targetIsLoaded) return;
 
-    void loadCommentPath(commentId).catch((error) => {
-      console.error('Error loading linked feed comment:', error);
-      pendingFeedCommentId.current = null;
-      Alert.alert('Error', 'Could not load the comment from this repost.');
-    });
+    void loadCommentPath(commentId)
+      .then((path) => {
+        if (!path.some((comment) => comment.id === commentId)) {
+          pendingFeedCommentId.current = null;
+          setFailedCommentJumpId(commentId);
+        }
+      })
+      .catch((error) => {
+        console.error('Error loading linked feed comment:', error);
+        setFailedCommentJumpId(commentId);
+        pendingFeedCommentId.current = null;
+        Alert.alert('Error', 'Could not load the comment from this repost.');
+      });
   }, [commentId, comments, loadCommentPath, loading, rootPost?.id]);
 
   useEffect(() => {
@@ -1821,6 +1869,12 @@ export default function MainDebateScreen() {
 
   const totalVotes = opVotes + challengerVotes;
   const opPercentage = totalVotes > 0 ? (opVotes / totalVotes) * 100 : 50;
+  const canShowNativeCommentJump = Platform.OS !== 'web'
+    && Boolean(commentId && rootPost?.id && (comments ?? []).some((comment) => comment.id === commentId));
+  const isNativeCommentJumpPending = Platform.OS !== 'web'
+    && Boolean(commentId)
+    && acknowledgedCommentJumpId !== commentId
+    && failedCommentJumpId !== commentId;
 
   return (
     <View style={[styles.screen, Platform.OS === 'web' && styles.webColumn]}>
@@ -1841,14 +1895,15 @@ export default function MainDebateScreen() {
             <View style={{ width: scaleMainDebateUiSize(36) }} />
           </View>
 
-          {loading ? (
+          {loading && !canShowNativeCommentJump ? (
             <View style={styles.loadingContainer}>
               <ActivityIndicator size="large" color="#22c55e" />
             </View>
           ) : (
             <>
             <ScrollView
-              ref={mainScrollRef}
+              ref={Platform.OS === 'web' ? mainScrollRef : undefined}
+              scrollViewRef={Platform.OS !== 'web' ? mainScrollRef : undefined}
               contentContainerStyle={styles.mainScrollContent}
               showsVerticalScrollIndicator={false}
               keyboardShouldPersistTaps="handled"
@@ -1926,6 +1981,11 @@ export default function MainDebateScreen() {
                     Platform.OS === 'web' && styles.webDebateCarousel,
                   ]}
                 >
+                  {loading && exchanges.length === 0 ? (
+                    <View style={[styles.cardWrapper, { width: screenWidth, minHeight: 200 }]}>
+                      <ActivityIndicator size="large" color="#22c55e" />
+                    </View>
+                  ) : null}
                   {/* Render existing exchanges */}
                   {exchanges.map((item, index) => {
                     return (
@@ -2189,6 +2249,9 @@ export default function MainDebateScreen() {
                     return (
                       <View
                         key={comment.id}
+                        ref={(view) => {
+                          commentThreadRefs.current[comment.id] = view;
+                        }}
                         style={styles.commentThread}
                         onLayout={(event) => {
                           commentThreadOffsets.current[comment.id] = {
@@ -2493,6 +2556,14 @@ export default function MainDebateScreen() {
             </Modal>
             </>
           )}
+          {isNativeCommentJumpPending ? (
+            <View
+              pointerEvents="auto"
+              style={[StyleSheet.absoluteFill, styles.loadingContainer, { backgroundColor: '#0f0f0f' }]}
+            >
+              <ActivityIndicator size="large" color="#22c55e" />
+            </View>
+          ) : null}
         </KeyboardAvoidingView>
       </SafeAreaView>
     </View>
