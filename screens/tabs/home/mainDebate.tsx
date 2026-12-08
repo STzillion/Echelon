@@ -1325,9 +1325,11 @@ export default function MainDebateScreen() {
 
       delete pendingThreadTargets.current[threadRootId];
       requestThreadScroll(threadRootId, targetIndex);
+      highlightFeedComment(targetCommentId, threadRootId);
+      scrollToCommentThread(threadRootId);
       Haptics.selectionAsync();
     });
-  }, [comments, getThreadComments, requestThreadScroll, threadSlideWidth]);
+  }, [comments, getThreadComments, highlightFeedComment, requestThreadScroll, scrollToCommentThread, threadSlideWidth]);
 
   const selectThreadReplyTarget = (threadRootId: string, targetCommentId: string) => {
     setPendingReplyTarget({ threadRootId, commentId: targetCommentId });
@@ -1336,23 +1338,73 @@ export default function MainDebateScreen() {
   };
 
   const navigateToThreadComment = useCallback(async (threadRootId: string, targetCommentId: string) => {
+    const targetComment = (comments ?? []).find((comment) => comment.id === targetCommentId);
+    if (targetComment) {
+      let resolvedThreadRootId = targetComment.id;
+      let parentId = targetComment.parent_comment_id ?? null;
+      const commentsById = new Map((comments ?? []).map((comment) => [comment.id, comment]));
+      const visited = new Set([targetComment.id]);
+
+      while (parentId && !visited.has(parentId)) {
+        visited.add(parentId);
+        const parent = commentsById.get(parentId);
+        resolvedThreadRootId = parent?.id ?? parentId;
+        parentId = parent?.parent_comment_id ?? null;
+      }
+
+      const threadComments = getThreadComments(resolvedThreadRootId);
+      const targetIndex = threadComments.findIndex((comment) => comment.id === targetCommentId);
+      if (targetIndex >= 0) {
+        highlightFeedComment(targetCommentId, resolvedThreadRootId);
+        requestThreadScroll(resolvedThreadRootId, targetIndex);
+        scrollToCommentThread(resolvedThreadRootId);
+        Haptics.selectionAsync();
+        return;
+      }
+    }
+
     const threadComments = getThreadComments(threadRootId);
     const targetIndex = threadComments.findIndex((comment) => comment.id === targetCommentId);
     if (targetIndex >= 0) {
+      highlightFeedComment(targetCommentId, threadRootId);
       requestThreadScroll(threadRootId, targetIndex);
+      scrollToCommentThread(threadRootId);
       Haptics.selectionAsync();
       return;
     }
 
-    pendingThreadTargets.current[threadRootId] = targetCommentId;
+    delete pendingThreadTargets.current[threadRootId];
     try {
-      await loadCommentPath(targetCommentId);
+      const path = await loadCommentPath(targetCommentId);
+      const resolvedThreadRootId = path[0]?.id ?? threadRootId;
+      pendingThreadTargets.current[resolvedThreadRootId] = targetCommentId;
+
+      const targetIndex = path.findIndex((comment) => comment.id === targetCommentId);
+      if (targetIndex >= 0) {
+        const threadIndex = getThreadComments(resolvedThreadRootId).findIndex(
+          (comment) => comment.id === targetCommentId
+        );
+        if (threadIndex >= 0) {
+          delete pendingThreadTargets.current[resolvedThreadRootId];
+          highlightFeedComment(targetCommentId, resolvedThreadRootId);
+          requestThreadScroll(resolvedThreadRootId, threadIndex);
+          scrollToCommentThread(resolvedThreadRootId);
+          Haptics.selectionAsync();
+        }
+      }
     } catch (error) {
       delete pendingThreadTargets.current[threadRootId];
       console.error('Error loading replied-to comment:', error);
       Alert.alert('Error', 'Could not load the comment being replied to.');
     }
-  }, [getThreadComments, loadCommentPath, requestThreadScroll]);
+  }, [
+    comments,
+    getThreadComments,
+    highlightFeedComment,
+    loadCommentPath,
+    requestThreadScroll,
+    scrollToCommentThread,
+  ]);
 
   useEffect(() => {
     if (!commentId) return;
