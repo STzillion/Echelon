@@ -9,23 +9,22 @@ import { useAuth } from '@/providers/AuthProvider';
 import { Post, usedPosts } from '@/providers/PostsProvider';
 import * as Crypto from 'expo-crypto';
 import * as Haptics from 'expo-haptics';
-import { useFocusEffect, useRouter } from 'expo-router';
+import { useFocusEffect, useIsFocused, useRouter } from 'expo-router';
 import { Heart, MessageCircle, Repeat, Swords } from 'lucide-react-native';
 import React from 'react';
 import {
   Alert,
+  FlatList,
   Image,
   ImageStyle,
-  NativeScrollEvent,
-  NativeSyntheticEvent,
   Platform,
   Pressable,
   RefreshControl,
-  ScrollView,
   StyleProp,
   TextStyle,
   View,
   ViewStyle,
+  ViewToken,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { PostVideo } from '../../video/postVideo';
@@ -111,6 +110,7 @@ function ProfileAvatar({
 
 export default function HomeScreen() {
   const router = useRouter();
+  const isFocused = useIsFocused();
   const { user } = useAuth();
   const currentUser = user as any;
   const { posts, refetch } = usedPosts();
@@ -125,9 +125,15 @@ export default function HomeScreen() {
     posts: {},
   });
   const [feedCursor, setFeedCursor] = React.useState<string | null>(null);
-  const [hasMoreFeed, setHasMoreFeed] = React.useState(true);
+  const [hasMoreFeed, setHasMoreFeed] = React.useState(false);
   const [isLoadingMore, setIsLoadingMore] = React.useState(false);
   const [refreshing, setRefreshing] = React.useState(false);
+  const loadingMoreRef = React.useRef(false);
+  const [visiblePostIds, setVisiblePostIds] = React.useState<Set<string>>(new Set());
+  const onViewableItemsChanged = React.useRef(({ viewableItems }: { viewableItems: ViewToken[] }) => {
+    setVisiblePostIds(new Set(viewableItems.map((item) => item.key)));
+  }).current;
+  const viewabilityConfig = React.useRef({ viewAreaCoveragePercentThreshold: 1 }).current;
   const pendingLikePostIds = React.useRef(new Set<string>());
   const Image_Url = `${process.env.EXPO_PUBLIC_SUPABASE_URL}/storage/v1/object/public/files/`;
   
@@ -551,9 +557,11 @@ const RemoveRepost = async (orig: Post) => {
   };
 
   const loadFeedData = async (reset = false) => {
-    if (isLoadingMore && !reset) return;
+    if (!reset && (isLoadingMore || loadingMoreRef.current)) return;
+    if (!reset) loadingMoreRef.current = true;
     setIsLoadingMore(true);
 
+    try {
     const cursor = reset ? null : feedCursor;
     let rootQuery = supabase
       .from('Post')
@@ -569,7 +577,6 @@ const RemoveRepost = async (orig: Post) => {
 
     if (rootError) {
       console.error('Error loading feed posts:', rootError);
-      setIsLoadingMore(false);
       return;
     }
 
@@ -592,7 +599,6 @@ const RemoveRepost = async (orig: Post) => {
 
     if (nextRoots.length === 0) {
       setRepostRows([]);
-      setIsLoadingMore(false);
       return;
     }
 
@@ -603,18 +609,12 @@ const RemoveRepost = async (orig: Post) => {
       .order('created_at', { ascending: false });
     if (error) {
       console.error('Error loading reposts:', error);
-      setIsLoadingMore(false);
       return;
     }
     setRepostRows(data || []);
-    setIsLoadingMore(false);
-  };
-
-  const handleFeedScroll = (event: NativeSyntheticEvent<NativeScrollEvent>) => {
-    const { layoutMeasurement, contentOffset, contentSize } = event.nativeEvent;
-    const distanceFromBottom = contentSize.height - (layoutMeasurement.height + contentOffset.y);
-    if (distanceFromBottom < 300 && hasMoreFeed && !isLoadingMore) {
-      loadFeedData(false);
+    } finally {
+      if (!reset) loadingMoreRef.current = false;
+      setIsLoadingMore(false);
     }
   };
 
@@ -817,12 +817,21 @@ const RemoveRepost = async (orig: Post) => {
         </View>
       </View>
       {/* Feed */}
-      <ScrollView
+      <FlatList
         style={styles.feed}
+        data={feedPosts}
+        keyExtractor={(post) => post.id}
         contentContainerStyle={{ paddingBottom: Platform.OS === 'web' ? 100 : 32 }}
         showsVerticalScrollIndicator={false}
-        onScroll={handleFeedScroll}
-        scrollEventThrottle={250}
+        onEndReached={() => {
+          if (hasMoreFeed && !isLoadingMore) void loadFeedData(false);
+        }}
+        onEndReachedThreshold={2}
+        onViewableItemsChanged={onViewableItemsChanged}
+        viewabilityConfig={viewabilityConfig}
+        windowSize={9}
+        initialNumToRender={5}
+        extraData={visiblePostIds}
         refreshControl={
           <RefreshControl
             refreshing={refreshing}
@@ -832,11 +841,10 @@ const RemoveRepost = async (orig: Post) => {
             progressBackgroundColor="#1b1b1b"
           />
         }
-      >
-        {(posts?.length ?? 0) === 0 ? (
+        ListEmptyComponent={(posts?.length ?? 0) === 0 ? (
           <Text style={{ color: 'gray', textAlign: 'center', marginTop: 24 }}>No posts yet.</Text>
         ) : null}
-        {(feedPosts ?? []).map((post, idx) => {
+        renderItem={({ item: post, index: idx }) => {
           const originalPost = post.parent_id
             ? rootPosts.find((rootPost) => rootPost.id === post.parent_id)
             : post;
@@ -983,7 +991,7 @@ const RemoveRepost = async (orig: Post) => {
                         <View style={styles.commentCardMedia}>
                           <PostVideo
                             uri={`${Image_Url}${commentSpeaker?.id ?? displayPost.user_id}/${sourceComment?.file ?? displayPost.file}`}
-                            isVisible
+                            isVisible={isFocused && visiblePostIds.has(post.id)}
                           />
                         </View>
                       ) : (
@@ -1003,7 +1011,7 @@ const RemoveRepost = async (orig: Post) => {
                       {displayPost.file && displayPost.file.endsWith('.mp4') ? (
                                     <PostVideo 
                                       uri={`${Image_Url}${displayPost.user_id}/${displayPost.file}`}
-                                      isVisible={!!displayPost.file}
+                                      isVisible={isFocused && visiblePostIds.has(post.id)}
                                     />
                                   ) : (
                                     <Image
@@ -1044,7 +1052,7 @@ const RemoveRepost = async (orig: Post) => {
                               {originalPost?.file && originalPost.file.endsWith('.mp4') ? (
                                 <PostVideo 
                                   uri={`${Image_Url}${originalPost.user_id}/${originalPost.file}`}
-                                  isVisible={!!originalPost.file}
+                                  isVisible={isFocused && visiblePostIds.has(post.id)}
                                 />
                               ) : originalPost?.file ? (
                                 <Image
@@ -1178,8 +1186,8 @@ const RemoveRepost = async (orig: Post) => {
             )}
           </React.Fragment>
         );
-        })}
-      </ScrollView>
+        }}
+      />
     </SafeAreaView>
   );
 }
