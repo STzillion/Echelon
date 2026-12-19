@@ -15,6 +15,7 @@ import React from 'react';
 import {
   Alert,
   FlatList,
+  type FlatListProps,
   Image,
   ImageStyle,
   Platform,
@@ -112,11 +113,13 @@ type MeasureVideo = (viewport: FeedViewport, isCurrent: () => boolean) => void;
 function FeedVideo({
   uri,
   isFocused,
+  isPostVisible,
   subscribe,
   measureVideos,
 }: {
   uri: string;
   isFocused: boolean;
+  isPostVisible: boolean;
   subscribe: (measure: MeasureVideo) => () => void;
   measureVideos: () => void;
 }) {
@@ -139,8 +142,12 @@ function FeedVideo({
   }), [subscribe]);
 
   return (
-    <View ref={viewRef} collapsable={false} onLayout={measureVideos}>
-      <PostVideo uri={uri} isVisible={isFocused && isVisible} />
+    <View cssInterop={false} ref={viewRef} collapsable={false} onLayout={measureVideos}>
+      <PostVideo
+        uri={uri}
+        isVisible={isFocused && isPostVisible && isVisible}
+        enforceVisibility
+      />
     </View>
   );
 }
@@ -167,15 +174,21 @@ export default function HomeScreen() {
   const [isLoadingMore, setIsLoadingMore] = React.useState(false);
   const [refreshing, setRefreshing] = React.useState(false);
   const loadingMoreRef = React.useRef(false);
-  const feedRef = React.useRef<FlatList<Post>>(null);
+  const [visiblePostIds, setVisiblePostIds] = React.useState<Set<string>>(new Set());
+  const onViewableItemsChanged = React.useRef<NonNullable<FlatListProps<Post>['onViewableItemsChanged']>>(({ viewableItems }) => {
+    setVisiblePostIds(new Set(viewableItems.map((item) => item.key)));
+  }).current;
+  const viewabilityConfig = React.useRef({ viewAreaCoveragePercentThreshold: 0 }).current;
+  const feedExtraData = React.useMemo(() => ({ isFocused, visiblePostIds }), [isFocused, visiblePostIds]);
+  const viewportRef = React.useRef<React.ComponentRef<typeof View>>(null);
   const videoMeasurements = React.useRef(new Set<MeasureVideo>());
   const measurementVersion = React.useRef(0);
   const measureVideos = React.useCallback(() => {
     const version = ++measurementVersion.current;
-    const viewport = feedRef.current?.getNativeScrollRef();
+    const viewport = viewportRef.current;
     if (!viewport) return;
     viewport.measureInWindow((x, y, width, height) => {
-      const isCurrent = () => measurementVersion.current === version && feedRef.current?.getNativeScrollRef() === viewport;
+      const isCurrent = () => measurementVersion.current === version && viewportRef.current === viewport;
       if (!isCurrent() || width <= 0 || height <= 0) return;
       videoMeasurements.current.forEach((measure) => measure({ x, y, width, height }, isCurrent));
     });
@@ -873,8 +886,8 @@ const RemoveRepost = async (orig: Post) => {
         </View>
       </View>
       {/* Feed */}
+      <View cssInterop={false} ref={viewportRef} collapsable={false} style={styles.feed} onLayout={measureVideos}>
       <FlatList<Post>
-        ref={feedRef}
         style={styles.feed}
         data={feedPosts}
         keyExtractor={(post) => post.id}
@@ -884,13 +897,15 @@ const RemoveRepost = async (orig: Post) => {
           if (hasMoreFeed && !isLoadingMore) void loadFeedData(false);
         }}
         onEndReachedThreshold={2}
+        onViewableItemsChanged={onViewableItemsChanged}
+        viewabilityConfig={viewabilityConfig}
         onScroll={measureVideos}
         onLayout={measureVideos}
         onContentSizeChange={measureVideos}
         scrollEventThrottle={100}
         windowSize={9}
         initialNumToRender={5}
-        extraData={isFocused}
+        extraData={feedExtraData}
         refreshControl={
           <RefreshControl
             refreshing={refreshing}
@@ -1051,6 +1066,7 @@ const RemoveRepost = async (orig: Post) => {
                           <FeedVideo
                             uri={`${Image_Url}${commentSpeaker?.id ?? displayPost.user_id}/${sourceComment?.file ?? displayPost.file}`}
                             isFocused={isFocused}
+                            isPostVisible={visiblePostIds.has(post.id)}
                             subscribe={subscribeVideo}
                             measureVideos={measureVideos}
                           />
@@ -1073,6 +1089,7 @@ const RemoveRepost = async (orig: Post) => {
                                     <FeedVideo
                                       uri={`${Image_Url}${displayPost.user_id}/${displayPost.file}`}
                                       isFocused={isFocused}
+                                      isPostVisible={visiblePostIds.has(post.id)}
                                       subscribe={subscribeVideo}
                                       measureVideos={measureVideos}
                                     />
@@ -1116,6 +1133,7 @@ const RemoveRepost = async (orig: Post) => {
                                 <FeedVideo
                                   uri={`${Image_Url}${originalPost.user_id}/${originalPost.file}`}
                                   isFocused={isFocused}
+                                  isPostVisible={visiblePostIds.has(post.id)}
                                   subscribe={subscribeVideo}
                                   measureVideos={measureVideos}
                                 />
@@ -1253,6 +1271,7 @@ const RemoveRepost = async (orig: Post) => {
         );
         }}
       />
+      </View>
     </SafeAreaView>
   );
 }

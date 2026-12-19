@@ -6,9 +6,10 @@ import { createCompactStyleSheet } from '@/lib/compact-ui';
 interface SocialVideoPlayerProps {
   uri: string;
   isVisible: boolean; // Track if in viewport
+  enforceVisibility?: boolean;
 }
 
-export function PostVideo({ uri, isVisible }: SocialVideoPlayerProps) {
+export function PostVideo({ uri, isVisible, enforceVisibility = false }: SocialVideoPlayerProps) {
   const [isMuted, setIsMuted] = useState(true);
   const [showControls, setShowControls] = useState(false);
   const [aspectRatio, setAspectRatio] = useState<number | null>(null);
@@ -24,7 +25,15 @@ export function PostVideo({ uri, isVisible }: SocialVideoPlayerProps) {
     } else {
       player.pause();
     }
-  }, [isVisible]);
+  }, [isVisible, player]);
+
+  useEffect(() => {
+    if (!enforceVisibility) return;
+    const sub = player.addListener('playingChange', ({ isPlaying }) => {
+      if (isPlaying && !isVisible) player.pause();
+    });
+    return () => sub.remove();
+  }, [enforceVisibility, isVisible, player]);
 
   useEffect(() => {
     const sub = player.addListener('statusChange', (payload) => {
