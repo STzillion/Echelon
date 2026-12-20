@@ -160,28 +160,31 @@ export default () => {
         return;
       }
       const generatedName = `${Date.now()}.jpg`;
-      const uploadedName = await uploadFile(
-        userId,
-        uri,
-        type,
-        generatedName,
-        result.assets[0].fileSize
-      );
-
-
-
-      if (uploadedName) {
-        setImageFilename(uploadedName);
-      } else {
-       
-        setPhoto('');
-        setImageFilename(null);
+      setIsUploading(true);
+      try {
+        const uploadedName = await uploadFile(
+          userId,
+          uri,
+          type,
+          generatedName,
+          result.assets[0].fileSize,
+          { feedThumbnail: true }
+        );
+        if (uploadedName) {
+          setImageFilename(uploadedName);
+        } else {
+          setPhoto('');
+          setImageFilename(null);
+        }
+      } finally {
+        setIsUploading(false);
       }
     }
   };
 
 
   const handleIconPress = (idx: number) => {
+    if (isUploading) return;
     if (idx === 0) {
       addphoto();
     }
@@ -401,6 +404,7 @@ export default () => {
                       <Pressable
                         accessibilityLabel="Remove image"
                         accessibilityRole="button"
+                        disabled={isUploading}
                         onPress={() => {
                           setPhoto('');
                           setImageFilename(null);
@@ -423,7 +427,7 @@ export default () => {
 
                   <HStack style={styles.actionIconsRow}>
                     {icons.map((IconComponent, idx) => (
-                      <Pressable onPress={() => handleIconPress(idx)} key={idx}>
+                      <Pressable onPress={() => handleIconPress(idx)} disabled={isUploading} key={idx}>
                         <View>
                           <IconComponent size={23} color="white" strokeWidth={0.9} />
                         </View>

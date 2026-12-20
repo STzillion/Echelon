@@ -915,7 +915,9 @@ export default function MainDebateScreen() {
           currentUser.id,
           replyPhoto,
           'image/jpeg',
-          `${Date.now()}-reply.jpg`
+          `${Date.now()}-reply.jpg`,
+          undefined,
+          { feedThumbnail: true }
         );
         setIsUploadingMedia(false);
       } else if (replyVideo) {
@@ -928,6 +930,8 @@ export default function MainDebateScreen() {
         );
         setIsUploadingMedia(false);
       }
+
+      if ((replyPhoto || replyVideo) && !mediaFilename) return;
 
       const rootId = rootPost?.id || debate?.root_post_id;
       const debateDbId = debate?.id;
@@ -1748,10 +1752,12 @@ export default function MainDebateScreen() {
       let mediaFilename: string | null = null;
 
       if (newCommentPhoto) {
-        mediaFilename = await uploadFile(currentUser.id, newCommentPhoto, 'image/jpeg', createCommentMediaFilename('jpg'));
+        mediaFilename = await uploadFile(currentUser.id, newCommentPhoto, 'image/jpeg', createCommentMediaFilename('jpg'), undefined, { feedThumbnail: true });
       } else if (newCommentVideo) {
         mediaFilename = await uploadFile(currentUser.id, newCommentVideo, 'video/mp4', createCommentMediaFilename('mp4'));
       }
+
+      if ((newCommentPhoto || newCommentVideo) && !mediaFilename) return;
 
       if (replyingToDebate) {
         const commentDebate = commentDebates[replyingToDebate.rootCommentId];

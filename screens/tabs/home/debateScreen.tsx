@@ -174,7 +174,7 @@ export default function DebatePage() {
 
       setPhoto(uri);
       setIsUploadingFile(true);
-      const uploadedName = await uploadFile(userId, uri, type, generatedName);
+      const uploadedName = await uploadFile(userId, uri, type, generatedName, undefined, { feedThumbnail: true });
       setIsUploadingFile(false);
 
       if (uploadedName) {
@@ -410,6 +410,7 @@ export default function DebatePage() {
                     <Image source={{ uri: photo }} style={styles.postImagePreview} resizeMode="cover" />
                     <Pressable
                       style={styles.removeMediaBtn}
+                      disabled={isUploadingFile}
                       onPress={() => {
                         setPhoto('');
                         setImageFilename(null);
@@ -425,6 +426,7 @@ export default function DebatePage() {
                     <DebateVideo uri={videoFile} style={styles.postVideoPreview} />
                     <Pressable
                       style={styles.removeMediaBtn}
+                      disabled={isUploadingFile}
                       onPress={() => {
                         setVideoFile('');
                         setVideoFilename(null);

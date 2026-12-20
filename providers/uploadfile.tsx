@@ -1,5 +1,6 @@
 
 import { supabase } from '@/lib/supabase';
+import { uploadFeedImage } from '@/lib/feed-image-upload';
 import { useAuth } from '@/providers/AuthProvider';
 import React, { useState } from 'react';
 import { Alert } from 'react-native';
@@ -16,13 +17,14 @@ export function useUploadFile() {
     uri: string,
     type: string,
     name: string,
-    fileSize?: number
+    fileSize?: number,
+    options?: { feedThumbnail?: boolean }
   ): Promise<string | null> => {
     try {
       if (fileSize !== undefined && fileSize >= MAX_UPLOAD_BYTES) {
         Alert.alert(
           'File too large',
-          'Uploads must be smaller than 50 MB. Compress the video or choose a smaller file.'
+          'Uploads must be smaller than 50 MB. Choose a smaller file.'
         );
         return null;
       }
@@ -30,14 +32,23 @@ export function useUploadFile() {
       setIsUploading(true);
 
       const res = await fetch(uri);
+      if (!res.ok) throw new Error('Could not read the selected file.');
       const arrayBuffer = await res.arrayBuffer();
 
       if (arrayBuffer.byteLength >= MAX_UPLOAD_BYTES) {
         Alert.alert(
           'File too large',
-          'Uploads must be smaller than 50 MB. Compress the video or choose a smaller file.'
+          'Uploads must be smaller than 50 MB. Choose a smaller file.'
         );
         return null;
+      }
+
+      if (options?.feedThumbnail) {
+        if (!type.startsWith('image/')) {
+          Alert.alert('Upload failed', 'Please select an image.');
+          return null;
+        }
+        return await uploadFeedImage(id, uri, type, name, arrayBuffer);
       }
 
       const { data: { user: authUser } } = await supabase.auth.getUser();
@@ -64,6 +75,7 @@ export function useUploadFile() {
       return name;
     } catch (err) {
       console.error('Upload failed:', err);
+      Alert.alert('Upload failed', 'Could not upload the file. Please try again.');
       return null;
     } finally {
       setIsUploading(false);
