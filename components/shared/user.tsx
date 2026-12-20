@@ -1,15 +1,16 @@
 "use client";
 import { Text } from '@/components/ui/text';
+import { FeedVideo, useFeedVideoVisibility } from '@/components/shared/feed-video';
+import { useProfileFeed, type ProfileFeedTab } from '@/hooks/use-profile-feed';
 import { createCompactStyleSheet } from '@/lib/compact-ui';
 import { supabase } from '@/lib/supabase';
 import { useAuth } from '@/providers/AuthProvider';
 import { Post, User, usedPosts } from '@/providers/PostsProvider';
 import { useUploadFile } from '@/providers/uploadfile';
-import { PostVideo } from '@/screens/video/postVideo';
 import * as Crypto from 'expo-crypto';
 import * as Haptics from 'expo-haptics';
 import * as ImagePicker from 'expo-image-picker';
-import { router, useFocusEffect } from 'expo-router';
+import { router, useIsFocused } from 'expo-router';
 import { EyeIcon, Heart, MessageCircle, Repeat, Swords, VoteIcon } from 'lucide-react-native';
 import React, { useState } from 'react';
 import { Alert, Image, Platform, Pressable, ScrollView, View } from 'react-native';
@@ -48,12 +49,14 @@ const tabs = [
 
 
 
-type TabKey = (typeof tabs)[number]['key'];
+type TabKey = ProfileFeedTab;
 
 export default ({ user }: { user?: User }) => {
   const [activeTab, setActiveTab] = React.useState<TabKey>('opinions');
+  const isFocused = useIsFocused();
+  const { viewportRef, measureVideos, subscribeVideo } = useFeedVideoVisibility();
   const { logOut, user: authUser, setUser } = useAuth() as any;
-  const { posts, refetch } = usedPosts();
+  const { refetch } = usedPosts();
   const [photo, setPhoto] = React.useState<string | null>(null);
   const [ImageFilename, setImageFilename] = useState<string | null>(null); 
   const uploadFile = useUploadFile().uploadFile;
@@ -62,99 +65,15 @@ export default ({ user }: { user?: User }) => {
   const imageUrl = avatarName
     ? `${process.env.EXPO_PUBLIC_SUPABASE_URL}/storage/v1/object/public/files/${user?.id}/${avatarName}`
     : undefined;
-  const [userDebates, setUserDebates] = React.useState<any[]>([]);
-  const [userReposts, setUserReposts] = React.useState<any[]>([]);
-
-  useFocusEffect(
-    React.useCallback(() => {
-      if (!user?.id) {
-        setUserReposts([]);
-        return;
-      }
-
-      let cancelled = false;
-      supabase
-        .from('Repost')
-        .select('*, post:Post!post_id(*, user:User!user_id(*), likes:Like(*), reposts:Repost(user_id,post_id), comments:Comment!Comment_post_id_fkey(id,parent_comment_id))')
-        .eq('user_id', user.id)
-        .is('post.comments.parent_comment_id', null)
-        .not('post_id', 'is', null)
-        .order('created_at', { ascending: false })
-        .then(({ data, error }) => {
-          if (cancelled) return;
-          if (error) {
-            console.warn('Could not load user reposts:', error.message);
-            return;
-          }
-          setUserReposts(data ?? []);
-        });
-
-      return () => {
-        cancelled = true;
-      };
-    }, [user?.id])
-  );
+  const profileFeed = useProfileFeed(authUser?.id ?? '', user?.id, user?.username ?? '', activeTab);
+  const displayedPosts = profileFeed.data?.pages.flatMap((page) => page.posts) ?? [];
+  const originalPosts = profileFeed.data?.pages.flatMap((page) => page.originals) ?? [];
+  const userDebates = profileFeed.data?.pages.flatMap((page) => page.debates) ?? [];
+  const legacyReposts = profileFeed.data?.pages.flatMap((page) => page.legacyReposts) ?? [];
 
   React.useEffect(() => {
-    if (!user?.id) {
-      setUserDebates([]);
-      return;
-    }
-
-    let cancelled = false;
-    supabase
-      .from('Debate')
-      .select('*, challenger:User!challenger_id(*), opponent:User!opponent_id(*)')
-      .or(`challenger_id.eq.${user.id},opponent_id.eq.${user.id}`)
-      .order('created_at', { ascending: false })
-      .then(({ data, error }) => {
-        if (cancelled) return;
-        if (error) {
-          console.warn('Could not load user debates:', error.message);
-          return;
-        }
-        setUserDebates(data ?? []);
-      });
-
-    return () => {
-      cancelled = true;
-    };
-  }, [user?.id]);
-
-  const displayedPosts = React.useMemo(() => {
-    if (!posts || !user?.id) return [];
-    if (activeTab === 'reposts') {
-      const repostsByPostId = new Map<string, Post>();
-      posts
-        .filter((post) => post.repost_user_id === user.id)
-        .forEach((post) => repostsByPostId.set(post.parent_id || post.id, post));
-
-      userReposts.forEach((repost) => {
-        const originalPost = repost.post as Post | null;
-        if (!originalPost?.id || repostsByPostId.has(originalPost.id)) return;
-        repostsByPostId.set(originalPost.id, {
-          ...originalPost,
-          repost_user_id: user.id,
-          repost_user: { id: user.id, username: user.username },
-          created_at: repost.created_at,
-        });
-      });
-
-      return [...repostsByPostId.values()].sort(
-        (a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime()
-      );
-    }
-    if (activeTab === 'replies') {
-      const sortedDebates = [...userDebates].sort(
-        (a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime()
-      );
-      const rootIds = Array.from(new Set(sortedDebates.map((d) => d.root_post_id).filter(Boolean)));
-      return rootIds
-        .map((rootId) => posts.find((p) => p.id === rootId))
-        .filter((p): p is Post => Boolean(p));
-    }
-    return posts.filter((post) => post.user_id === user.id && !post.parent_id && !post.repost_user_id);
-  }, [activeTab, posts, user?.id, user?.username, userDebates, userReposts]);
+    if (isFocused) measureVideos();
+  }, [activeTab, isFocused, measureVideos, profileFeed.data]);
 
   const renderPostText = (text?: string, compact = false) => {
     if (!text) return null;
@@ -177,12 +96,17 @@ export default ({ user }: { user?: User }) => {
   const toggleLike = async (post: Post) => {
     if (!authUser?.id) return;
     const liked = post.likes?.some((like) => like.user_id === authUser.id);
+    let error;
     if (liked) {
       Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-      await supabase.from('Like').delete().eq('user_id', authUser.id).eq('post_id', post.id);
+      ({ error } = await supabase.from('Like').delete().eq('user_id', authUser.id).eq('post_id', post.id));
     } else {
       Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
-      await supabase.from('Like').insert({ user_id: authUser.id, post_id: post.id, post_text: post.text });
+      ({ error } = await supabase.from('Like').insert({ user_id: authUser.id, post_id: post.id, post_text: post.text }));
+    }
+    if (error) {
+      console.error('Could not update like:', error);
+      return;
     }
     await refetch();
   };
@@ -190,21 +114,16 @@ export default ({ user }: { user?: User }) => {
   const toggleRepost = async (post: Post) => {
     if (!authUser?.id) return;
     const originalPostId = post.parent_id || post.id;
-    const legacyRepost = (posts ?? []).some(
-      (item) => item.parent_id === originalPostId && item.repost_user_id === authUser.id
-    );
-    const { data: repostRecord, error: repostLookupError } = await supabase
-      .from('Repost')
-      .select('id')
-      .eq('post_id', originalPostId)
-      .eq('user_id', authUser.id)
-      .maybeSingle();
-    if (repostLookupError) {
-      console.error('Could not check repost status:', repostLookupError);
+    const [legacyResult, repostResult] = await Promise.all([
+      supabase.from('Post').select('id').eq('parent_id', originalPostId).eq('repost_user_id', authUser.id).limit(1),
+      supabase.from('Repost').select('id').eq('post_id', originalPostId).eq('user_id', authUser.id).limit(1),
+    ]);
+    if (legacyResult.error || repostResult.error) {
+      console.error('Could not check repost status:', legacyResult.error || repostResult.error);
       return;
     }
 
-    if (legacyRepost || repostRecord) {
+    if (legacyResult.data?.length || repostResult.data?.length) {
       const [{ error: postError }, { error: repostError }] = await Promise.all([
         supabase
           .from('Post')
@@ -221,9 +140,6 @@ export default ({ user }: { user?: User }) => {
         console.error('Could not remove repost:', postError || repostError);
         return;
       }
-      setUserReposts((current) =>
-        current.filter((item) => !(item.post_id === originalPostId && item.user_id === authUser.id))
-      );
     } else {
       const { error } = await supabase.from('Post').insert({
         id: Crypto.randomUUID(),
@@ -336,7 +252,21 @@ export default ({ user }: { user?: User }) => {
     <SafeAreaView style={[styles.container, Platform.OS === 'web' && styles.webColumn]}>
      
 
-      <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
+      <View cssInterop={false} ref={viewportRef} collapsable={false} style={styles.viewport} onLayout={measureVideos}>
+      <ScrollView
+        contentContainerStyle={styles.content}
+        showsVerticalScrollIndicator={false}
+        scrollEventThrottle={100}
+        onScroll={({ nativeEvent }) => {
+          measureVideos();
+          const remaining = nativeEvent.contentSize.height - nativeEvent.layoutMeasurement.height - nativeEvent.contentOffset.y;
+          if (remaining < 400 && profileFeed.hasNextPage && !profileFeed.isFetching && !profileFeed.isError) {
+            void profileFeed.fetchNextPage();
+          }
+        }}
+        onLayout={measureVideos}
+        onContentSizeChange={measureVideos}
+      >
         <View style={styles.profileSummary}>
           <Pressable onPress={addphoto} style={styles.avatarCircle}>
             {imageUrl ? (
@@ -389,7 +319,13 @@ export default ({ user }: { user?: User }) => {
 
         <View style={styles.tabDivider} />
 
-        {displayedPosts.length === 0 ? (
+        {profileFeed.isPending && user?.id ? (
+          <Text style={{ color: 'gray', textAlign: 'center', marginTop: 24 }}>Loading posts...</Text>
+        ) : profileFeed.isError && displayedPosts.length === 0 ? (
+          <Pressable onPress={() => { void profileFeed.refetch(); }}>
+            <Text style={{ color: 'gray', textAlign: 'center', marginTop: 24 }}>Could not load posts. Tap to retry.</Text>
+          </Pressable>
+        ) : displayedPosts.length === 0 ? (
           <View style={styles.feedCard}>
             <Text size="lg" bold style={styles.feedTitle}>
               {activeTab === 'opinions' ? 'Opinions' : activeTab === 'replies' ? 'Debates' : 'Reposts'}
@@ -406,13 +342,13 @@ export default ({ user }: { user?: User }) => {
           <View style={styles.profileFeed}>
             {displayedPosts.map((post, index) => {
               const originalPostId = post.parent_id || post.id;
-              const originalPost = (posts ?? []).find((item) => item.id === originalPostId) ?? post;
+              const originalPost = originalPosts.find((item) => item.id === originalPostId) ?? post;
               const isLiked = originalPost.likes?.some((like) => like.user_id === authUser?.id);
               const repostUserIds = new Set([
                 ...(originalPost.reposts ?? []).map((repost) => repost.user_id),
-                ...(posts ?? [])
-                  .filter((item) => item.parent_id === originalPostId && item.repost_user_id)
-                  .map((item) => item.repost_user_id as string),
+                ...legacyReposts
+                  .filter((item) => item.parent_id === originalPostId)
+                  .map((item) => item.repost_user_id),
               ]);
               const repostCount = repostUserIds.size;
               const commentCount = originalPost.comments?.length ?? 0;
@@ -423,11 +359,9 @@ export default ({ user }: { user?: User }) => {
               const isSelectedAsDebate = Boolean(post.isDebate) || post.debate_side === 'root';
               const showDirectPost = activeTab === 'opinions' || !hasDebate;
               const showDebateBoxes = activeTab !== 'opinions' && hasDebate;
-              const isReposted = (posts ?? []).some(
+              const isReposted = legacyReposts.some(
                 (item) => item.parent_id === (post.parent_id || post.id) && item.repost_user_id === authUser?.id
-              ) || (authUser?.id === user?.id && userReposts.some(
-                (item) => item.post_id === (post.parent_id || post.id) && item.user_id === authUser.id
-              ));
+              ) || Boolean(originalPost.reposts?.some((item) => item.user_id === authUser?.id));
               const isOwnPost = Boolean(authUser?.id && (originalPost?.user_id === authUser.id || post.user_id === authUser.id));
               const canDebate = isSelectedAsDebate && !isOwnPost && !hasDebate;
               const postTime = originalPost?.created_at || post.created_at;
@@ -451,6 +385,16 @@ export default ({ user }: { user?: User }) => {
                       <View style={styles.grayCircleAvatar}>
                         <Text style={styles.grayCircleText}>{post.user?.username?.[0]?.toUpperCase() || '?'}</Text>
                       </View>
+                    )}
+                    {profileFeed.hasNextPage && (
+                      <Pressable
+                        disabled={profileFeed.isFetching}
+                        onPress={() => { void profileFeed.fetchNextPage(); }}
+                      >
+                        <Text style={{ color: 'gray', textAlign: 'center', marginTop: 24 }}>
+                          {profileFeed.isFetchingNextPage ? 'Loading...' : profileFeed.isFetchNextPageError ? 'Could not load more. Tap to retry.' : 'Load more'}
+                        </Text>
+                      </Pressable>
                     )}
                     <View style={styles.postContent}>
                       {post.repost_user && (
@@ -476,9 +420,11 @@ export default ({ user }: { user?: User }) => {
                         <View>
                           {renderPostText(post.text)}
                           {post.file && post.file.endsWith('.mp4') ? (
-                            <PostVideo
+                            <FeedVideo
                               uri={`${Image_Url}${post.user_id}/${post.file}`}
-                              isVisible={!!post.file}
+                              isFocused={isFocused}
+                              subscribe={subscribeVideo}
+                              measureVideos={measureVideos}
                             />
                           ) : post.file ? (
                             <Image
@@ -524,9 +470,11 @@ export default ({ user }: { user?: User }) => {
                                 {renderPostText(originalPost?.text, true)}
 
                                 {originalPost?.file && originalPost.file.endsWith('.mp4') ? (
-                                  <PostVideo
+                                  <FeedVideo
                                     uri={`${Image_Url}${originalPost.user_id}/${originalPost.file}`}
-                                    isVisible={!!originalPost.file}
+                                    isFocused={isFocused}
+                                    subscribe={subscribeVideo}
+                                    measureVideos={measureVideos}
                                   />
                                 ) : originalPost?.file ? (
                                   <Image
@@ -572,7 +520,7 @@ export default ({ user }: { user?: User }) => {
                                     {timeAgo(debate?.created_at)}
                                   </Text>
                                 </View>
-                                {renderPostText(debate.challenger_text, true)}
+                                {renderPostText(debate.challenger_text ?? undefined, true)}
                               </View>
                             </View>
                           </View>
@@ -672,6 +620,7 @@ export default ({ user }: { user?: User }) => {
           </View>
         )}
       </ScrollView>
+      </View>
     </SafeAreaView>
   );
 };
@@ -680,6 +629,9 @@ const styles = createCompactStyleSheet({
   container: {
     flex: 1,
     backgroundColor: '#0f0f0f',
+  },
+  viewport: {
+    flex: 1,
   },
   webColumn: {
     width: '100%',

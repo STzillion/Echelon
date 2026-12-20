@@ -1,4 +1,5 @@
-import { usePosts } from '@/hooks/use-posts';
+import { localPostsKey, useLocallyCreatedPosts } from '@/hooks/use-posts';
+import { cachePostRecords, invalidatePostRecords, postRecordKey } from '@/lib/post-cache';
 import { supabase } from '@/lib/supabase';
 import { useQueryClient } from '@tanstack/react-query';
 import React, { createContext, useContext } from 'react';
@@ -49,10 +50,8 @@ export type Debate = {
 };
 
 interface PostsContextType {
-  posts: Post[] | undefined;
-  isLoading: boolean;
-  error: any;
-  refetch: () => void;
+  recentPosts: Post[];
+  refetch: () => Promise<void>;
   addPost: (post: Post) => void;
   updatePost: (id: string, updates: Partial<Post>) => Promise<void>;
 }
@@ -61,21 +60,27 @@ interface PostsContextType {
 
 export const PostsProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const { user } = useAuth();
-  const { data, isLoading, error, refetch } = usePosts();
+  const viewerId = 'id' in user && typeof user.id === 'string' ? user.id : '';
+  const { data: recentPosts = [] } = useLocallyCreatedPosts(viewerId);
   const queryClient = useQueryClient();
  // const {uploadFile} = useUploadFile();
 
   // Optimistically update posts list in Query cache
   const addPost = (post: Post) => {
     const locallyCreatedPost = { ...post, locallyCreatedAt: Date.now() };
-    queryClient.setQueryData(['posts'], (old: Post[] | undefined) => {
-      if (old) {
-        return [locallyCreatedPost, ...old];
-      } else {
-        return [locallyCreatedPost];
-      }
-    });
+    const invalidation = invalidatePostRecords(queryClient, viewerId);
+    cachePostRecords(queryClient, viewerId, [locallyCreatedPost]);
+    queryClient.setQueryData<Post[]>(localPostsKey(viewerId), (old = []) =>
+      [locallyCreatedPost, ...old.filter((item) => item.id !== post.id)]
+    );
+    void invalidation.then(() => queryClient.invalidateQueries({ queryKey: ['feed', viewerId] }))
+      .catch((error) => console.error('Could not refresh post caches:', error));
   };
+
+  const refetch = React.useCallback(async () => {
+    await invalidatePostRecords(queryClient, viewerId);
+    await queryClient.invalidateQueries({ queryKey: ['feed', viewerId] });
+  }, [queryClient, viewerId]);
 
   const updatePost = async (id: string, updates: Partial<Post>) => {
     // Update Supabase
@@ -90,18 +95,17 @@ export const PostsProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     }
 
     // Update Query cache
-    queryClient.setQueryData(['posts'], (old: Post[] | undefined) => {
-      if (!old) return old;
-
-      return old.map((post) =>
-        post.id === id ? { ...post, ...updates } : post
-      );
-    });
+    const current = queryClient.getQueryData<Post>(postRecordKey(viewerId, id));
+    if (current) cachePostRecords(queryClient, viewerId, [{ ...current, ...updates }]);
+    queryClient.setQueryData<Post[]>(localPostsKey(viewerId), (old = []) =>
+      old.map((post) => post.id === id ? { ...post, ...updates } : post)
+    );
+    await refetch();
   };
 
 
   return (
-    <PostsContext.Provider value={{ posts: data as Post[] | undefined, isLoading, error, refetch, addPost, updatePost }}>
+    <PostsContext.Provider value={{ recentPosts, refetch, addPost, updatePost }}>
       {children}
     </PostsContext.Provider>
   );

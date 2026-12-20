@@ -1,12 +1,15 @@
 // Helper to format time difference
 
+import { FeedVideo, useFeedVideoVisibility } from '@/components/shared/feed-video';
 import { Text } from '@/components/ui/text';
 import type { ActivitySignal } from '@/lib/activity-ranking';
 import { ActivityWeight, getActivityScore, isRecentAuthorContent } from '@/lib/activity-ranking';
 import { createCompactStyleSheet } from '@/lib/compact-ui';
+import { fetchHomeFeedPage, fetchRecentOwnPosts, type PostCursor } from '@/lib/post-cache';
 import { supabase } from '@/lib/supabase';
 import { useAuth } from '@/providers/AuthProvider';
 import { Post, usedPosts } from '@/providers/PostsProvider';
+import { useQueryClient } from '@tanstack/react-query';
 import * as Crypto from 'expo-crypto';
 import * as Haptics from 'expo-haptics';
 import { useFocusEffect, useIsFocused, useRouter } from 'expo-router';
@@ -27,7 +30,6 @@ import {
   ViewStyle,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { PostVideo } from '../../video/postVideo';
 
 
 
@@ -107,60 +109,17 @@ function ProfileAvatar({
   );
 }
 
-type FeedViewport = { x: number; y: number; width: number; height: number };
-type MeasureVideo = (viewport: FeedViewport, isCurrent: () => boolean) => void;
-
-function FeedVideo({
-  uri,
-  isFocused,
-  isPostVisible,
-  subscribe,
-  measureVideos,
-}: {
-  uri: string;
-  isFocused: boolean;
-  isPostVisible: boolean;
-  subscribe: (measure: MeasureVideo) => () => void;
-  measureVideos: () => void;
-}) {
-  const viewRef = React.useRef<React.ComponentRef<typeof View>>(null);
-  const [isVisible, setIsVisible] = React.useState(false);
-
-  React.useEffect(() => subscribe((viewport, isCurrent) => {
-    const view = viewRef.current;
-    if (!view) return;
-    view.measureInWindow((x, y, width, height) => {
-      if (!isCurrent() || viewRef.current !== view) return;
-      const visibleHeight = Math.min(y + height, viewport.y + viewport.height) - Math.max(y, viewport.y);
-      const entirelyVisible = y >= viewport.y && y + height <= viewport.y + viewport.height;
-      setIsVisible(
-        width > 0 && height > 0 &&
-        x < viewport.x + viewport.width && x + width > viewport.x &&
-        visibleHeight > 0 && (entirelyVisible || visibleHeight >= viewport.height * 0.01)
-      );
-    });
-  }), [subscribe]);
-
-  return (
-    <View cssInterop={false} ref={viewRef} collapsable={false} onLayout={measureVideos}>
-      <PostVideo
-        uri={uri}
-        isVisible={isFocused && isPostVisible && isVisible}
-        enforceVisibility
-      />
-    </View>
-  );
-}
-
-
 export default function HomeScreen() {
   const router = useRouter();
   const isFocused = useIsFocused();
   const { user } = useAuth();
+  const queryClient = useQueryClient();
+  const viewerId = 'id' in user && typeof user.id === 'string' ? user.id : '';
   const currentUser = user as any;
-  const { posts, refetch } = usedPosts();
+  const { recentPosts, refetch } = usedPosts();
   const [debates, setDebates] = React.useState<any[]>([]);
   const [rootPosts, setRootPosts] = React.useState<Post[]>([]);
+  const [recentOwnPosts, setRecentOwnPosts] = React.useState<Post[]>([]);
   const [rankedPostLikes, setRankedPostLikes] = React.useState<
     Record<string, NonNullable<Post['likes']>>
   >({});
@@ -169,36 +128,20 @@ export default function HomeScreen() {
     comments: [],
     posts: {},
   });
-  const [feedCursor, setFeedCursor] = React.useState<string | null>(null);
+  const [feedCursor, setFeedCursor] = React.useState<PostCursor | null>(null);
   const [hasMoreFeed, setHasMoreFeed] = React.useState(false);
   const [isLoadingMore, setIsLoadingMore] = React.useState(false);
+  const [feedError, setFeedError] = React.useState<'refresh' | 'more' | null>(null);
   const [refreshing, setRefreshing] = React.useState(false);
   const loadingMoreRef = React.useRef(false);
+  const feedRequestVersion = React.useRef(0);
   const [visiblePostIds, setVisiblePostIds] = React.useState<Set<string>>(new Set());
   const onViewableItemsChanged = React.useRef<NonNullable<FlatListProps<Post>['onViewableItemsChanged']>>(({ viewableItems }) => {
     setVisiblePostIds(new Set(viewableItems.map((item) => item.key)));
   }).current;
   const viewabilityConfig = React.useRef({ viewAreaCoveragePercentThreshold: 0 }).current;
   const feedExtraData = React.useMemo(() => ({ isFocused, visiblePostIds }), [isFocused, visiblePostIds]);
-  const viewportRef = React.useRef<React.ComponentRef<typeof View>>(null);
-  const videoMeasurements = React.useRef(new Set<MeasureVideo>());
-  const measurementVersion = React.useRef(0);
-  const measureVideos = React.useCallback(() => {
-    const version = ++measurementVersion.current;
-    const viewport = viewportRef.current;
-    if (!viewport) return;
-    viewport.measureInWindow((x, y, width, height) => {
-      const isCurrent = () => measurementVersion.current === version && viewportRef.current === viewport;
-      if (!isCurrent() || width <= 0 || height <= 0) return;
-      videoMeasurements.current.forEach((measure) => measure({ x, y, width, height }, isCurrent));
-    });
-  }, []);
-  const subscribeVideo = React.useCallback((measure: MeasureVideo) => {
-    videoMeasurements.current.add(measure);
-    measureVideos();
-    return () => { videoMeasurements.current.delete(measure); };
-  }, [measureVideos]);
-  React.useEffect(() => () => { measurementVersion.current += 1; }, []);
+  const { viewportRef, measureVideos, subscribeVideo } = useFeedVideoVisibility();
   const pendingLikePostIds = React.useRef(new Set<string>());
   const Image_Url = `${process.env.EXPO_PUBLIC_SUPABASE_URL}/storage/v1/object/public/files/`;
   
@@ -345,6 +288,8 @@ const toggleFollow = async (targetUserId: string) => {
              ) }
            : post
        ));
+     } else {
+       void refetch().catch((refreshError) => console.error('Could not refresh post caches:', refreshError));
      }
    } catch (err) {
      console.error('Exception adding like:', err);
@@ -388,6 +333,8 @@ const toggleFollow = async (targetUserId: string) => {
            ? { ...post, likes: [...(post.likes || []), removedLike] }
            : post
        ));
+     } else {
+       void refetch().catch((refreshError) => console.error('Could not refresh post caches:', refreshError));
      }
    } catch (err) {
      console.error('Exception removing like:', err);
@@ -403,7 +350,7 @@ const toggleFollow = async (targetUserId: string) => {
 const RemoveRepost = async (orig: Post) => {
   try {
     const rootPost = orig.parent_id
-      ? posts?.find((post) => post.id === orig.parent_id) || orig
+      ? rootPosts.find((post) => post.id === orig.parent_id) || orig
       : orig;
     const { error: repostError } = await supabase
       .from('Repost')
@@ -419,6 +366,7 @@ const RemoveRepost = async (orig: Post) => {
         repost.post_id !== rootPost.id || repost.user_id !== currentUser?.id
       )
     );
+    void refetch().catch((error) => console.error('Could not refresh post caches:', error));
   } catch (err) {
     console.error('Exception removing repost:', err);
   }
@@ -426,7 +374,7 @@ const RemoveRepost = async (orig: Post) => {
  const addRepost = async (orig: Post) => {
   try {
     const rootPost = orig.parent_id
-      ? posts?.find((post) => post.id === orig.parent_id) || orig
+      ? rootPosts.find((post) => post.id === orig.parent_id) || orig
       : orig;
     const repostId = Crypto.randomUUID();
     const createdAt = new Date().toISOString();
@@ -454,15 +402,16 @@ const RemoveRepost = async (orig: Post) => {
       },
       ...currentRows,
     ]);
+    void refetch().catch((error) => console.error('Could not refresh post caches:', error));
   } catch (err) {
     console.error('Error reposting:', err);
   }
 };
 
-  const loadCommentContext = async (roots: Post[]) => {
+  const loadCommentContext = async (roots: Post[], isCurrent: () => boolean) => {
     const sourceCommentIds = roots.map((post) => post.source_comment_id).filter(Boolean) as string[];
     if (sourceCommentIds.length === 0) {
-      setCommentContext({ comments: [], posts: {} });
+      if (isCurrent()) setCommentContext({ comments: [], posts: {} });
       return;
     }
 
@@ -492,10 +441,12 @@ const RemoveRepost = async (orig: Post) => {
       return;
     }
 
-    setCommentContext({
-      comments: commentsResult.data ?? [],
-      posts: Object.fromEntries((postsResult.data ?? []).map((post: any) => [post.id, post])),
-    });
+    if (isCurrent()) {
+      setCommentContext({
+        comments: commentsResult.data ?? [],
+        posts: Object.fromEntries((postsResult.data ?? []).map((post: any) => [post.id, post])),
+      });
+    }
   };
 
   const toggleCommentLike = async (comment: any, liked: boolean) => {
@@ -624,28 +575,28 @@ const RemoveRepost = async (orig: Post) => {
   const loadFeedData = async (reset = false) => {
     if (!reset && (isLoadingMore || loadingMoreRef.current)) return;
     if (!reset) loadingMoreRef.current = true;
+    const requestVersion = ++feedRequestVersion.current;
+    const isCurrent = () => feedRequestVersion.current === requestVersion;
+    setFeedError(null);
     setIsLoadingMore(true);
 
     try {
     const cursor = reset ? null : feedCursor;
-    let rootQuery = supabase
-      .from('Post')
-      .select('*, user:User!user_id(*), repost_user:User!repost_user_id(*), likes:Like(*), comments:Comment!Comment_post_id_fkey(id,parent_comment_id,created_at)')
-      .is('parent_id', null)
-      .is('comments.parent_comment_id', null)
-      .order('created_at', { ascending: false })
-      .range(0, 19);
-
-    if (cursor) rootQuery = rootQuery.lt('created_at', cursor);
-
-    const { data: rootData, error: rootError } = await rootQuery;
-
-    if (rootError) {
-      console.error('Error loading feed posts:', rootError);
-      return;
-    }
-
-    const fetchedRoots = (rootData || []) as Post[];
+    const [page, ownPosts] = await Promise.all([
+      queryClient.fetchQuery({
+        queryKey: ['feed', viewerId, 'home', cursor],
+        staleTime: 30_000,
+        queryFn: () => fetchHomeFeedPage(queryClient, viewerId, cursor),
+      }),
+      reset && viewerId ? queryClient.fetchQuery({
+        queryKey: ['feed', viewerId, 'home-recent'],
+        staleTime: 30_000,
+        queryFn: () => fetchRecentOwnPosts(queryClient, viewerId),
+      }) : Promise.resolve(null),
+    ]);
+    if (!isCurrent()) return;
+    if (ownPosts) setRecentOwnPosts(ownPosts);
+    const fetchedRoots = page.posts;
     setRankedPostLikes((currentLikes) => {
       const fetchedLikes = Object.fromEntries(
         fetchedRoots.map((post) => [post.id, post.likes ?? []])
@@ -658,9 +609,10 @@ const RemoveRepost = async (orig: Post) => {
           (post) => !rootPosts.some((existing) => existing.id === post.id)
         )];
     setRootPosts(nextRoots);
-    await loadCommentContext(nextRoots);
-    setHasMoreFeed(fetchedRoots.length === 20);
-    setFeedCursor(fetchedRoots[fetchedRoots.length - 1]?.created_at || feedCursor);
+    await loadCommentContext(nextRoots, isCurrent);
+    if (!isCurrent()) return;
+    setHasMoreFeed(page.next !== null);
+    setFeedCursor(page.next);
 
     if (nextRoots.length === 0) {
       setRepostRows([]);
@@ -672,14 +624,20 @@ const RemoveRepost = async (orig: Post) => {
       .select('*, user:User!user_id(*)')
       .in('post_id', nextRoots.map((post) => post.id))
       .order('created_at', { ascending: false });
+    if (!isCurrent()) return;
     if (error) {
       console.error('Error loading reposts:', error);
       return;
     }
     setRepostRows(data || []);
+    } catch (error) {
+      if (isCurrent()) {
+        console.error('Error loading feed posts:', error);
+        setFeedError(reset ? 'refresh' : 'more');
+      }
     } finally {
       if (!reset) loadingMoreRef.current = false;
-      setIsLoadingMore(false);
+      if (isCurrent()) setIsLoadingMore(false);
     }
   };
 
@@ -716,9 +674,8 @@ const RemoveRepost = async (orig: Post) => {
   useFocusEffect(
   React.useCallback(() => {
     loadDebates();   
-    refetch();       
     loadFeedData(true);
-  }, [refetch])
+  }, [viewerId])
 );
 
   const regex = /(#\w+)|(@\w+)|([^#@]+)/g;
@@ -727,7 +684,7 @@ const RemoveRepost = async (orig: Post) => {
     const now = Date.now();
     const postsById = new Map<string, Post>();
     rootPosts.forEach((post) => postsById.set(post.id, post));
-    (posts ?? [])
+    [...recentOwnPosts, ...recentPosts]
       .filter((post) => isRecentOwnRootPost(post, currentUser?.id, now))
       .forEach((post) => {
         const existingPost = postsById.get(post.id);
@@ -743,7 +700,7 @@ const RemoveRepost = async (orig: Post) => {
     return [...postsById.values()].sort(
       (a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime()
     );
-  }, [rootPosts, posts, currentUser?.id]);
+  }, [rootPosts, recentOwnPosts, recentPosts, currentUser?.id]);
 
 
   const feedPosts = React.useMemo(() => {
@@ -894,7 +851,7 @@ const RemoveRepost = async (orig: Post) => {
         contentContainerStyle={{ paddingBottom: Platform.OS === 'web' ? 100 : 32 }}
         showsVerticalScrollIndicator={false}
         onEndReached={() => {
-          if (hasMoreFeed && !isLoadingMore) void loadFeedData(false);
+          if (hasMoreFeed && !isLoadingMore && !feedError) void loadFeedData(false);
         }}
         onEndReachedThreshold={2}
         onViewableItemsChanged={onViewableItemsChanged}
@@ -915,8 +872,17 @@ const RemoveRepost = async (orig: Post) => {
             progressBackgroundColor="#1b1b1b"
           />
         }
-        ListEmptyComponent={(posts?.length ?? 0) === 0 ? (
+        ListEmptyComponent={feedError && feedPosts.length === 0 ? (
+          <Pressable onPress={() => { void loadFeedData(true); }}>
+            <Text style={{ color: 'gray', textAlign: 'center', marginTop: 24 }}>Could not load posts. Tap to retry.</Text>
+          </Pressable>
+        ) : !isLoadingMore && feedPosts.length === 0 ? (
           <Text style={{ color: 'gray', textAlign: 'center', marginTop: 24 }}>No posts yet.</Text>
+        ) : undefined}
+        ListFooterComponent={feedError && feedPosts.length > 0 ? (
+          <Pressable onPress={() => { void loadFeedData(feedError === 'refresh'); }}>
+            <Text style={{ color: 'gray', textAlign: 'center', marginVertical: 24 }}>Could not load more posts. Tap to retry.</Text>
+          </Pressable>
         ) : undefined}
         renderItem={({ item: post, index: idx }) => {
           const originalPost = post.parent_id

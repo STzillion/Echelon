@@ -1,10 +1,9 @@
 import { Text } from '@/components/ui/text';
 import { VStack } from '@/components/ui/vstack';
-import { usePosts } from '@/hooks/use-posts';
 import { supabase } from '@/lib/supabase';
 import { useAuth } from '@/providers/AuthProvider';
+import { usedPosts } from '@/providers/PostsProvider';
 import { useUploadFile } from '@/providers/uploadfile';
-import { useQueryClient } from '@tanstack/react-query';
 import * as Crypto from 'expo-crypto';
 import * as ImagePicker from 'expo-image-picker';
 import { useLocalSearchParams, useRouter } from 'expo-router';
@@ -51,8 +50,7 @@ export default function DebatePage() {
   const [videoFilename, setVideoFilename] = useState<string | null>(null);
   const [isUploadingFile, setIsUploadingFile] = useState(false);
   const [keyboardVisible, setKeyboardVisible] = useState(false);
-  const {data, refetch} = usePosts();
-  const queryClient = useQueryClient(); 
+  const { refetch } = usedPosts();
   const uploadFile = useUploadFile().uploadFile;
 
   useEffect(() => {
@@ -145,7 +143,7 @@ export default function DebatePage() {
           return;
         }
 
-        await queryClient.invalidateQueries({ queryKey: ['posts'] });
+        await refetch();
         // After posting navigate to the main home tab
         router.push('/(tabs)');
       }

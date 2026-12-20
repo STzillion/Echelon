@@ -10,7 +10,7 @@ export const ActivityWeight = {
 } as const;
 
 const ActivityHalfLifeInMs = 24 * 60 * 60 * 1000;
-const AuthorRecentContentWindowInMs = 30 * 60 * 1000;
+export const AuthorRecentContentWindowInMs = 30 * 60 * 1000;
 
 export function getActivityScore(
   contentCreatedAt: string,
