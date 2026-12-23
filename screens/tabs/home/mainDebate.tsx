@@ -1136,7 +1136,7 @@ export default function MainDebateScreen() {
   const [threadScrollRequests, setThreadScrollRequests] = useState<Record<string, ThreadScrollRequest>>({});
   const [threadCarouselWidth, setThreadCarouselWidth] = useState(screenWidth);
   const newCommentInputRef = useRef<ComponentRef<typeof TextInput>>(null);
-  const pendingThreadTargets = useRef<Record<string, string>>({});
+  const pendingThreadTargets = useRef<Record<string, { commentId: string; focusAndScroll: boolean }>>({});
   const feedCommentLoadStarted = useRef<string | null>(null);
   const pendingFeedCommentId = useRef<string | null>(null);
   const lastThreadSlideIndices = useRef<Record<string, number>>({});
@@ -1323,14 +1323,16 @@ export default function MainDebateScreen() {
   }, [getThreadComments, threadSlideWidth]);
 
   useEffect(() => {
-    Object.entries(pendingThreadTargets.current).forEach(([threadRootId, targetCommentId]) => {
+    Object.entries(pendingThreadTargets.current).forEach(([threadRootId, { commentId: targetCommentId, focusAndScroll }]) => {
       const targetIndex = getThreadComments(threadRootId).findIndex((comment) => comment.id === targetCommentId);
       if (targetIndex < 0) return;
 
       delete pendingThreadTargets.current[threadRootId];
       requestThreadScroll(threadRootId, targetIndex);
-      highlightFeedComment(targetCommentId, threadRootId);
-      scrollToCommentThread(threadRootId);
+      if (focusAndScroll) {
+        highlightFeedComment(targetCommentId, threadRootId);
+        scrollToCommentThread(threadRootId);
+      }
       Haptics.selectionAsync();
     });
   }, [comments, getThreadComments, highlightFeedComment, requestThreadScroll, scrollToCommentThread, threadSlideWidth]);
@@ -1341,7 +1343,17 @@ export default function MainDebateScreen() {
     Haptics.selectionAsync();
   };
 
-  const navigateToThreadComment = useCallback(async (threadRootId: string, targetCommentId: string) => {
+  const navigateToThreadComment = useCallback(async (
+    threadRootId: string,
+    targetCommentId: string,
+    focusAndScroll = true,
+  ) => {
+    if (!focusAndScroll) {
+      if (feedCommentFocusTimer.current) clearTimeout(feedCommentFocusTimer.current);
+      feedCommentFocusTimer.current = null;
+      setFeedCommentFocus(null);
+    }
+
     const targetComment = (comments ?? []).find((comment) => comment.id === targetCommentId);
     if (targetComment) {
       let resolvedThreadRootId = targetComment.id;
@@ -1359,9 +1371,9 @@ export default function MainDebateScreen() {
       const threadComments = getThreadComments(resolvedThreadRootId);
       const targetIndex = threadComments.findIndex((comment) => comment.id === targetCommentId);
       if (targetIndex >= 0) {
-        highlightFeedComment(targetCommentId, resolvedThreadRootId);
+        if (focusAndScroll) highlightFeedComment(targetCommentId, resolvedThreadRootId);
         requestThreadScroll(resolvedThreadRootId, targetIndex);
-        scrollToCommentThread(resolvedThreadRootId);
+        if (focusAndScroll) scrollToCommentThread(resolvedThreadRootId);
         Haptics.selectionAsync();
         return;
       }
@@ -1370,9 +1382,9 @@ export default function MainDebateScreen() {
     const threadComments = getThreadComments(threadRootId);
     const targetIndex = threadComments.findIndex((comment) => comment.id === targetCommentId);
     if (targetIndex >= 0) {
-      highlightFeedComment(targetCommentId, threadRootId);
+      if (focusAndScroll) highlightFeedComment(targetCommentId, threadRootId);
       requestThreadScroll(threadRootId, targetIndex);
-      scrollToCommentThread(threadRootId);
+      if (focusAndScroll) scrollToCommentThread(threadRootId);
       Haptics.selectionAsync();
       return;
     }
@@ -1381,7 +1393,7 @@ export default function MainDebateScreen() {
     try {
       const path = await loadCommentPath(targetCommentId);
       const resolvedThreadRootId = path[0]?.id ?? threadRootId;
-      pendingThreadTargets.current[resolvedThreadRootId] = targetCommentId;
+      pendingThreadTargets.current[resolvedThreadRootId] = { commentId: targetCommentId, focusAndScroll };
 
       const targetIndex = path.findIndex((comment) => comment.id === targetCommentId);
       if (targetIndex >= 0) {
@@ -1390,9 +1402,9 @@ export default function MainDebateScreen() {
         );
         if (threadIndex >= 0) {
           delete pendingThreadTargets.current[resolvedThreadRootId];
-          highlightFeedComment(targetCommentId, resolvedThreadRootId);
+          if (focusAndScroll) highlightFeedComment(targetCommentId, resolvedThreadRootId);
           requestThreadScroll(resolvedThreadRootId, threadIndex);
-          scrollToCommentThread(resolvedThreadRootId);
+          if (focusAndScroll) scrollToCommentThread(resolvedThreadRootId);
           Haptics.selectionAsync();
         }
       }
@@ -1561,7 +1573,7 @@ export default function MainDebateScreen() {
           ) : replyTargetId ? (
             <Pressable
               style={styles.commentReplyContext}
-              onPress={() => void navigateToThreadComment(threadRootId, replyTargetId)}
+              onPress={() => void navigateToThreadComment(threadRootId, replyTargetId, false)}
               accessibilityRole="button"
               accessibilityLabel={`Go to comment by ${replyTarget?.speaker?.username || 'user'}`}
             >
@@ -2534,7 +2546,7 @@ export default function MainDebateScreen() {
                         ? 'Write your debate response...'
                         : replyingTo
                         ? replyMode === 'debate'
-                          ? 'Write your opening argument...'
+                          ? 'Write your opening refutal...'
                           : 'Write a reply...'
                         : 'Write a comment...'
                     }
