@@ -2594,7 +2594,10 @@ export default function MainDebateScreen() {
                             </View>
                           ) : null}
                         </View>
-                        <View style={[styles.threadPagination, isDebateExpanded && styles.connectedThreadPagination]}>
+                        <View style={[
+                          styles.threadPagination,
+                          isDebateExpanded ? styles.connectedThreadPagination : styles.compactCommentPagination,
+                        ]}>
                           {isDebateExpanded ? <View pointerEvents="none" style={styles.debateConnector} /> : null}
                           {Array.from({ length: threadComments.length }).map((_, index) => (
                             <View
@@ -3272,6 +3275,8 @@ const styles = createCompactStyleSheet(
     padding: 9,
   },
   regularCommentLayout: {
+    paddingLeft: 1,
+    paddingBottom: 4,
     flexDirection: 'row',
     alignItems: 'flex-start',
     gap: 10,
@@ -3359,6 +3364,8 @@ const styles = createCompactStyleSheet(
     gap: 14,
   },
   regularCommentActions: {
+    marginLeft: -8,
+    marginTop: 6,
     flexShrink: 1,
     flexWrap: 'wrap',
     gap: 8,
@@ -3374,6 +3381,10 @@ const styles = createCompactStyleSheet(
     minHeight: 12,
     marginTop: 6,
     marginBottom: 6,
+  },
+  compactCommentPagination: {
+    minHeight: 5,
+    marginBottom: 2,
   },
   connectedThreadPagination: {
     width: '100%',
