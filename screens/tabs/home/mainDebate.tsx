@@ -36,6 +36,7 @@ import {
   ActivityIndicator,
   Alert,
   Animated,
+  Easing,
   FlatList,
   Image,
   Keyboard,
@@ -458,6 +459,11 @@ export default function MainDebateScreen() {
     commentId: string;
     threadRootId: string;
   } | null>(null);
+  const [commentHighlightOpacity] = useState(() => new Animated.Value(0));
+  const commentDimOpacity = React.useMemo(() => commentHighlightOpacity.interpolate({
+    inputRange: [0, 1],
+    outputRange: [1, 0.4],
+  }), [commentHighlightOpacity]);
   const [collapsedCommentDebates, setCollapsedCommentDebates] = useState<Record<string, boolean>>({});
   const [exchanges, setExchanges] = useState<ExchangeItem[]>([]);
   const [activeIndex, setActiveIndex] = useState(0);
@@ -1205,28 +1211,25 @@ export default function MainDebateScreen() {
   }, []);
 
   useEffect(() => {
-    if (__DEV__ && Platform.OS === 'ios') {
-      console.log('[comment-highlight]', feedCommentFocus ? 'active' : 'inactive');
-    }
     if (!feedCommentFocus) return;
-    const timerStarted = Date.now();
-    const shortTimer = __DEV__ && Platform.OS === 'ios'
-      ? setTimeout(() => console.log('[comment-highlight] short timer', Date.now() - timerStarted), 250)
-      : null;
-    const frame = __DEV__ && Platform.OS === 'ios'
-      ? requestAnimationFrame(() => console.log('[comment-highlight] frame', Date.now() - timerStarted))
-      : null;
-    const timer = setTimeout(() => {
-      if (__DEV__ && Platform.OS === 'ios') console.log('[comment-highlight] timer fired', Date.now() - timerStarted);
-      setFeedCommentFocus(null);
-    }, 2000);
-    return () => {
-      if (__DEV__ && Platform.OS === 'ios') console.log('[comment-highlight] timer cleared');
-      if (shortTimer !== null) clearTimeout(shortTimer);
-      if (frame !== null) cancelAnimationFrame(frame);
-      clearTimeout(timer);
-    };
-  }, [feedCommentFocus]);
+    if (Platform.OS === 'ios') {
+      commentHighlightOpacity.setValue(1);
+      const animation = Animated.timing(commentHighlightOpacity, {
+        toValue: 0,
+        duration: 2000,
+        easing: Easing.step1,
+        useNativeDriver: true,
+        isInteraction: false,
+      });
+      animation.start(({ finished }) => {
+        if (finished) setFeedCommentFocus((current) => current === feedCommentFocus ? null : current);
+      });
+      return () => animation.stop();
+    }
+
+    const timer = setTimeout(() => setFeedCommentFocus(null), 2000);
+    return () => clearTimeout(timer);
+  }, [commentHighlightOpacity, feedCommentFocus]);
 
   const finishCommentThreadScroll = useCallback((threadRootId: string) => {
     pendingVerticalThreadScroll.current = null;
@@ -1572,7 +1575,7 @@ export default function MainDebateScreen() {
 
     return (
       <View style={[styles.commentSlideWrapper, { width: threadSlideWidth }]}>
-        <View
+        <Animated.View
           onLayout={isDebateComment ? onDebateCardLayout : (event) => {
             const height = event.nativeEvent.layout.height;
             if (height <= 0) return;
@@ -1584,12 +1587,21 @@ export default function MainDebateScreen() {
             isDebateComment && styles.debateCard,
             styles.commentThreadCard,
             !isDebateComment && styles.regularCommentLayout,
-            feedCommentFocus && !isFeedCommentHighlighted && styles.dimmedCommentThreadCard,
+            feedCommentFocus && !isFeedCommentHighlighted && (
+              Platform.OS === 'ios' ? { opacity: commentDimOpacity } : styles.dimmedCommentThreadCard
+            ),
             isDebateComment && isFeedCommentHighlighted && styles.highlightedCommentThreadCard,
           ]}
         >
           {!isDebateComment && isFeedCommentHighlighted ? (
-            <View pointerEvents="none" style={[StyleSheet.absoluteFill, styles.highlightedCommentThreadCard]} />
+            <Animated.View
+              pointerEvents="none"
+              style={[
+                StyleSheet.absoluteFill,
+                styles.highlightedCommentThreadCard,
+                Platform.OS === 'ios' && { opacity: commentHighlightOpacity },
+              ]}
+            />
           ) : null}
           {!isDebateComment ? avatar : null}
           <View style={!isDebateComment ? styles.regularCommentContent : undefined}>
@@ -1736,7 +1748,7 @@ export default function MainDebateScreen() {
             </View>
           </View>
           </View>
-        </View>
+        </Animated.View>
       </View>
     );
   };

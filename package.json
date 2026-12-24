@@ -86,7 +86,7 @@
     "nativewind": "^4.1.23",
     "react": "19.3.0",
     "react-dom": "19.3.0",
-    "react-native": "0.88.1",
+    "react-native": "0.88.2",
     "react-native-css-interop": "^0.1.22",
     "react-native-gesture-handler": "~3.3.0",
     "react-native-intersection-observer": "^0.2.1",
