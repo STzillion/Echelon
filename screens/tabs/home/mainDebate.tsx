@@ -57,6 +57,9 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 const MAIN_DEBATE_SIZE_SCALE = 1.05;
+const COMMENT_CARD_WIDTH_PERCENT = 90;
+const INLINE_DEBATE_CARD_WIDTH_PERCENT = 85;
+const INLINE_DEBATE_CARD_MARGIN_PERCENT = 5;
 const MAIN_DEBATE_UNSCALED_INDICATORS = new Set([
   'dot',
   'dotActive',
@@ -66,6 +69,7 @@ const MAIN_DEBATE_UNSCALED_INDICATORS = new Set([
   'debateThreadDotActive',
   'threadDot',
   'threadDotActive',
+  'commentThreadDots',
   'threadPagination',
 ]);
 const scaleMainDebateUiSize = (size: number) => size * MAIN_DEBATE_SIZE_SCALE;
@@ -285,7 +289,7 @@ function CommentDebateSection({
           </View>
         ) : null}
       </View>
-      <View style={styles.threadPagination}>
+      <View style={[styles.threadPagination, styles.inlineDebatePagination]}>
         {comments.map((comment, index) => (
           <View
             key={comment.id}
@@ -1572,6 +1576,8 @@ export default function MainDebateScreen() {
     );
     const isFeedCommentHighlighted =
       feedCommentFocus?.threadRootId === threadRootId && feedCommentFocus.commentId === comment.id;
+    const showAvatarConnector = !isDebateComment && isActive &&
+      Boolean(commentDebates[comment.id]) && !(collapsedCommentDebates[comment.id] ?? true);
 
     return (
       <View style={[styles.commentSlideWrapper, { width: threadSlideWidth }]}>
@@ -1586,6 +1592,7 @@ export default function MainDebateScreen() {
           style={[
             isDebateComment && styles.debateCard,
             styles.commentThreadCard,
+            isDebateComment && styles.inlineDebateCard,
             !isDebateComment && styles.regularCommentLayout,
             feedCommentFocus && !isFeedCommentHighlighted && (
               Platform.OS === 'ios' ? { opacity: commentDimOpacity } : styles.dimmedCommentThreadCard
@@ -1593,6 +1600,19 @@ export default function MainDebateScreen() {
             isDebateComment && isFeedCommentHighlighted && styles.highlightedCommentThreadCard,
           ]}
         >
+          {showAvatarConnector ? (
+            <View
+              pointerEvents="none"
+              style={[
+                styles.debateConnector,
+                {
+                  left: styles.regularCommentLayout.paddingLeft +
+                    styles.regularCommentAvatar.width / 2 - styles.debateConnector.width / 2,
+                  top: styles.commentThreadCard.padding + styles.regularCommentAvatar.height,
+                },
+              ]}
+            />
+          ) : null}
           {!isDebateComment && isFeedCommentHighlighted ? (
             <Animated.View
               pointerEvents="none"
@@ -1609,7 +1629,12 @@ export default function MainDebateScreen() {
             <View style={styles.cardAuthorRow}>
               <View style={styles.commentAuthor}>
                 {isDebateComment ? avatar : null}
-                <Text style={[styles.cardAuthorName, Platform.OS === 'web' && styles.webCardAuthorName]}>{comment.speaker?.username || 'Unknown'}</Text>
+                <Text style={[
+                  styles.cardAuthorName,
+                  Platform.OS === 'web' && styles.webCardAuthorName,
+                  isDebateComment && styles.inlineDebateAuthor,
+                  isDebateComment && Platform.OS === 'web' && styles.webInlineDebateAuthor,
+                ]}>{comment.speaker?.username || 'Unknown'}</Text>
                 <Text style={styles.commentTimestamp}>{timeAgo(comment.created_at)}</Text>
             </View>
             </View>
@@ -1672,6 +1697,8 @@ export default function MainDebateScreen() {
               styles.cardBodyText,
               styles.threadCardBody,
               Platform.OS === 'web' && styles.webCardBodyText,
+              isDebateComment && styles.inlineDebateBody,
+              isDebateComment && Platform.OS === 'web' && styles.webInlineDebateBody,
             ]}
           >
             {comment.text || ''}
@@ -1711,37 +1738,56 @@ export default function MainDebateScreen() {
                   <>
                     <Pressable
                       onPress={() => (isCommentLiked ? removeCommentLike(comment) : addCommentLike(comment))}
-                      style={styles.postAction}
+                      style={[styles.postAction, styles.regularCommentAction]}
+                      hitSlop={{ top: 8, bottom: 8, left: 4, right: 4 }}
+                      accessibilityRole="button"
+                      accessibilityLabel={`${isCommentLiked ? 'Unlike' : 'Like'}, ${comment.likes?.length ?? 0}`}
                     >
                       <Heart size={scaleMainDebateUiSize(19)} color={isCommentLiked ? '#ef4444' : '#b0b0b0'} fill={isCommentLiked ? '#ef4444' : 'transparent'} />
-                      {(comment.likes?.length ?? 0) > 0 ? <Text style={styles.postActionText}>{comment.likes!.length}</Text> : null}
+                      {(comment.likes?.length ?? 0) > 0 ? (
+                        <Text style={[styles.postActionText, styles.regularCommentActionText]} numberOfLines={1}>{comment.likes!.length}</Text>
+                      ) : null}
                     </Pressable>
+                    <View style={styles.regularCommentActionSpacer} />
                     <Pressable
                       onPress={() => (isCommentReposted ? removeCommentRepost(comment) : addCommentRepost(comment))}
-                      style={styles.postAction}
+                      style={[styles.postAction, styles.regularCommentAction]}
+                      hitSlop={{ top: 8, bottom: 8, left: 4, right: 4 }}
+                      accessibilityRole="button"
+                      accessibilityLabel={`${isCommentReposted ? 'Undo repost' : 'Repost'}, ${comment.reposts?.length ?? 0}`}
                     >
                       <Repeat size={scaleMainDebateUiSize(19)} color={isCommentReposted ? '#22d3ee' : '#b0b0b0'} />
-                      {(comment.reposts?.length ?? 0) > 0 ? <Text style={styles.postActionText}>{comment.reposts!.length}</Text> : null}
+                      {(comment.reposts?.length ?? 0) > 0 ? (
+                        <Text style={[styles.postActionText, styles.regularCommentActionText]} numberOfLines={1}>{comment.reposts!.length}</Text>
+                      ) : null}
                     </Pressable>
+                    <View style={styles.regularCommentActionSpacer} />
                     <Pressable
                       onPress={() => selectThreadReplyTarget(threadRootId, comment.id)}
-                      style={styles.postAction}
+                      style={[styles.postAction, styles.regularCommentAction]}
+                      hitSlop={{ top: 8, bottom: 8, left: 4, right: 4 }}
+                      accessibilityRole="button"
+                      accessibilityLabel="Reply"
                     >
                       <MessageCircle size={scaleMainDebateUiSize(19)} color="#b0b0b0" />
-                      <Text style={styles.postActionText}>Reply</Text>
+                      <Text style={[styles.postActionText, styles.regularCommentActionText]} numberOfLines={1}>Reply</Text>
                     </Pressable>
                     {commentDebates[comment.id] ? (
-                      <Pressable
-                        onPress={() => handleCommentDebatePress(comment.id)}
-                        style={styles.postAction}
-                        accessibilityRole="button"
-                        accessibilityLabel={(collapsedCommentDebates[comment.id] ?? true) ? 'Show debates' : 'Hide debates'}
-                      >
-                        <Swords size={scaleMainDebateUiSize(15)} color="#b0b0b0" />
-                        <Text style={styles.postActionText}>
-                          {(collapsedCommentDebates[comment.id] ?? true) ? 'Show debates' : 'Hide debates'}
-                        </Text>
-                      </Pressable>
+                      <>
+                        <View style={styles.regularCommentActionSpacer} />
+                        <Pressable
+                          onPress={() => handleCommentDebatePress(comment.id)}
+                          style={[styles.postAction, styles.regularCommentAction]}
+                          hitSlop={{ top: 8, bottom: 8, left: 4, right: 4 }}
+                          accessibilityRole="button"
+                          accessibilityLabel={(collapsedCommentDebates[comment.id] ?? true) ? 'Show debates' : 'Hide debates'}
+                        >
+                          <Swords size={scaleMainDebateUiSize(15)} color="#b0b0b0" />
+                          <Text style={[styles.postActionText, styles.regularCommentActionText]} numberOfLines={1}>
+                            {(collapsedCommentDebates[comment.id] ?? true) ? 'Show debates' : 'Hide debates'}
+                          </Text>
+                        </Pressable>
+                      </>
                     ) : null}
                   </>
                 )}
@@ -2478,11 +2524,17 @@ export default function MainDebateScreen() {
                       threadComments.findIndex((item) => item.id === activeThreadCommentId)
                     );
                     const activeThreadComment = threadComments[activeThreadIndex];
+                    const showReplyPrompt = activeThreadIndex === 0 && threadComments.length > 1;
                     const isDebateExpanded = Boolean(
                       activeThreadComment &&
                       commentDebates[activeThreadComment.id] &&
                       !(collapsedCommentDebates[activeThreadComment.id] ?? true)
                     );
+                    const avatarConnectorX =
+                      threadSlideWidth * (100 - COMMENT_CARD_WIDTH_PERCENT) / 200 +
+                      styles.regularCommentLayout.paddingLeft + styles.regularCommentAvatar.width / 2;
+                    const debateCardLeft = threadSlideWidth *
+                      (100 - INLINE_DEBATE_CARD_WIDTH_PERCENT - INLINE_DEBATE_CARD_MARGIN_PERCENT) / 100;
                     const webWindowStart = Math.max(0, activeThreadIndex - 1);
                     const webWindowEnd = Math.min(threadComments.length, activeThreadIndex + 2);
 
@@ -2596,18 +2648,57 @@ export default function MainDebateScreen() {
                         </View>
                         <View style={[
                           styles.threadPagination,
+                          styles.commentPaginationRow,
                           isDebateExpanded ? styles.connectedThreadPagination : styles.compactCommentPagination,
+                          !isDebateExpanded && threadComments.length > 1 && styles.replyPagination,
                         ]}>
-                          {isDebateExpanded ? <View pointerEvents="none" style={styles.debateConnector} /> : null}
-                          {Array.from({ length: threadComments.length }).map((_, index) => (
-                            <View
-                              key={index}
-                              style={[
-                                styles.threadDot,
-                                index === activeThreadIndex && styles.threadDotActive,
-                              ]}
-                            />
-                          ))}
+                          {isDebateExpanded ? (
+                            <>
+                              <View
+                                pointerEvents="none"
+                                style={[styles.debateConnector, { left: avatarConnectorX - styles.debateConnector.width / 2 }]}
+                              />
+                              <View
+                                pointerEvents="none"
+                                style={[
+                                  styles.debateConnectorBranch,
+                                  {
+                                    left: Math.min(avatarConnectorX, debateCardLeft),
+                                    width: Math.abs(avatarConnectorX - debateCardLeft) + styles.debateConnector.width / 2,
+                                  },
+                                ]}
+                              />
+                            </>
+                          ) : null}
+                          <View style={styles.commentThreadDots}>
+                            {Array.from({ length: threadComments.length }).map((_, index) => (
+                              <View
+                                key={index}
+                                style={[
+                                  styles.threadDot,
+                                  index === activeThreadIndex && styles.threadDotActive,
+                                ]}
+                              />
+                            ))}
+                          </View>
+                          {showReplyPrompt ? (
+                            <Pressable
+                              onPress={() => {
+                                pendingCommentHighlight.current = null;
+                                setFeedCommentFocus(null);
+                                stepThreadSlide(comment.id, 1, threadComments.length);
+                              }}
+                              style={styles.replyPrompt}
+                              hitSlop={4}
+                              accessibilityRole="button"
+                              accessibilityLabel="View replies"
+                            >
+                              <Text style={styles.replyPromptText}>
+                                {Platform.OS === 'web' ? 'View replies' : 'Swipe for replies'}
+                              </Text>
+                              <ChevronRight size={scaleMainDebateUiSize(11)} color="#888" />
+                            </Pressable>
+                          ) : null}
                         </View>
                         {renderActiveCommentDebates(activeThreadComment, comment.id)}
                         <View style={styles.commentDivider} />
@@ -2957,11 +3048,11 @@ const styles = createCompactStyleSheet(
   },
   nonDebateBodyText: {
     color: '#fff',
-    fontSize: 15,
-    lineHeight: 21,
+    fontSize: 16.5,
+    lineHeight: 23.5,
   },
   webNonDebateBodyText: {
-    fontSize: 12.5,
+    fontSize: 14.5,
     lineHeight: 1.36,
   },
   exchangeContentPanel: {
@@ -3254,8 +3345,13 @@ const styles = createCompactStyleSheet(
     position: 'absolute',
     top: 0,
     bottom: 0,
-    left: '10%',
     width: 1,
+    backgroundColor: 'rgba(34, 211, 238, 0.65)',
+  },
+  debateConnectorBranch: {
+    position: 'absolute',
+    bottom: 0,
+    height: 1,
     backgroundColor: 'rgba(34, 211, 238, 0.65)',
   },
   commentCarouselViewport: {
@@ -3268,11 +3364,31 @@ const styles = createCompactStyleSheet(
     alignItems: 'stretch',
   },
   commentThreadCard: {
-    width: '90%',
+    width: `${COMMENT_CARD_WIDTH_PERCENT}%`,
     alignSelf: 'center',
     minHeight: 0,
     justifyContent: 'flex-start',
     padding: 9,
+  },
+  inlineDebateCard: {
+    width: `${INLINE_DEBATE_CARD_WIDTH_PERCENT}%`,
+    alignSelf: 'flex-end',
+    marginRight: `${INLINE_DEBATE_CARD_MARGIN_PERCENT}%`,
+    padding: 8,
+  },
+  inlineDebateAuthor: {
+    fontSize: 14.25,
+  },
+  webInlineDebateAuthor: {
+    fontSize: 12.25,
+  },
+  inlineDebateBody: {
+    fontSize: 13.75,
+    lineHeight: 20,
+  },
+  webInlineDebateBody: {
+    fontSize: 11.75,
+    lineHeight: 1.36,
   },
   regularCommentLayout: {
     paddingLeft: 1,
@@ -3364,11 +3480,26 @@ const styles = createCompactStyleSheet(
     gap: 14,
   },
   regularCommentActions: {
-    marginLeft: -8,
+    marginHorizontal: -4,
     marginTop: 6,
+    paddingHorizontal: 4,
+    flex: 1,
+    flexWrap: 'nowrap',
+    gap: 0,
+  },
+  regularCommentAction: {
+    paddingHorizontal: 0,
     flexShrink: 1,
-    flexWrap: 'wrap',
-    gap: 8,
+    minWidth: 0,
+  },
+  regularCommentActionText: {
+    flexShrink: 1,
+  },
+  regularCommentActionSpacer: {
+    flexBasis: 0,
+    flexGrow: 1,
+    minWidth: 8,
+    maxWidth: 20,
   },
   debateReplyDisabled: {
     opacity: 0.4,
@@ -3386,11 +3517,37 @@ const styles = createCompactStyleSheet(
     minHeight: 5,
     marginBottom: 2,
   },
+  commentPaginationRow: {
+    flexWrap: 'wrap',
+  },
+  inlineDebatePagination: {
+    width: `${INLINE_DEBATE_CARD_WIDTH_PERCENT}%`,
+    alignSelf: 'flex-end',
+    marginRight: `${INLINE_DEBATE_CARD_MARGIN_PERCENT}%`,
+  },
+  commentThreadDots: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  replyPagination: {
+    minHeight: 14,
+  },
+  replyPrompt: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 2,
+  },
+  replyPromptText: {
+    color: '#888',
+    fontSize: 10,
+  },
   connectedThreadPagination: {
     width: '100%',
     minHeight: 16,
     marginTop: 0,
     marginBottom: 0,
+    paddingHorizontal: '14%',
   },
   threadDot: {
     width: 5,
