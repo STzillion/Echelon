@@ -245,6 +245,9 @@ export const useCommentDebates = (commentIds: string[]) => {
     if (input.targetComment.speaker_id === input.challengerId) {
       throw new Error('You cannot debate your own comment.');
     }
+    if (commentDebates[input.targetComment.id]) {
+      throw new Error('This comment already has a debate.');
+    }
 
     const debateId = Crypto.randomUUID();
     const { error: debateError } = await supabase.from('Debate').insert({
@@ -256,7 +259,12 @@ export const useCommentDebates = (commentIds: string[]) => {
       challenger_text: input.text,
       status: 'open',
     });
-    if (debateError) throw debateError;
+    if (debateError) {
+      if (debateError.code === '23505' && debateError.message.includes('Debate_root_comment_id_key')) {
+        throw new Error('This comment already has a debate.');
+      }
+      throw debateError;
+    }
 
     const { data: segmentData, error: segmentError } = await supabase
       .from('DebateSegment')
@@ -302,7 +310,7 @@ export const useCommentDebates = (commentIds: string[]) => {
       [input.targetComment.id]: created,
     }));
     return created;
-  }, []);
+  }, [commentDebates]);
 
   const submitResponse = useCallback(async (input: {
     debate: InlineCommentDebate;

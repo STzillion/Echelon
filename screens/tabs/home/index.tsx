@@ -837,7 +837,7 @@ const RemoveRepost = async (orig: Post) => {
           const openPost = () => router.push({
             pathname: '/mainDebate',
             params: {
-              postId: originalPostId,
+              postId: sourceComment?.post_id ?? originalPostId,
               ...(displayPost.source_comment_id ? { commentId: displayPost.source_comment_id } : {}),
             },
           });

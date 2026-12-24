@@ -61,6 +61,8 @@ const MAIN_DEBATE_UNSCALED_INDICATORS = new Set([
   'dotActive',
   'dotsIndicatorContainer',
   'paginationRow',
+  'debateThreadDot',
+  'debateThreadDotActive',
   'threadDot',
   'threadDotActive',
   'threadPagination',
@@ -172,10 +174,12 @@ function CommentDebateSection({
     referenceComment: CommentItem,
     isActive: boolean,
     replyContext: DebateReplyContext,
+    onCardLayout: (event: LayoutChangeEvent) => void,
   ) => ReactNode;
   onPressRootComment: (commentId: string) => void;
 }) {
   const [activeIndex, setActiveIndex] = useState(0);
+  const [commentHeights, setCommentHeights] = useState<Record<string, number>>({});
   const [scrollRequest, setScrollRequest] = useState<ThreadScrollRequest>();
   const carouselWidth = Math.max(width, 1);
   const webWindowStart = Math.max(0, activeIndex - 1);
@@ -198,7 +202,6 @@ function CommentDebateSection({
   const renderCommentAtIndex = (index: number) => {
     const comment = comments[index];
     let replyTargetIndex = -1;
-
     comments.forEach((candidate, candidateIndex) => {
       if (
         candidate.round_number < comment.round_number &&
@@ -208,16 +211,13 @@ function CommentDebateSection({
         replyTargetIndex = candidateIndex;
       }
     });
-
     const isRootReply = replyTargetIndex < 0;
-    const replyTarget = isRootReply ? targetComment : comments[replyTargetIndex];
-
     return renderComment(
       comment,
       targetComment,
       activeIndex === index,
       {
-        target: replyTarget,
+        target: isRootReply ? targetComment : comments[replyTargetIndex],
         isRoot: isRootReply,
         onPress: () => {
           if (isRootReply) {
@@ -226,16 +226,23 @@ function CommentDebateSection({
             goToPage(replyTargetIndex);
           }
         },
+      },
+      (event) => {
+        const height = event.nativeEvent.layout.height;
+        if (height <= 0) return;
+        setCommentHeights((current) =>
+          current[comment.id] === height ? current : { ...current, [comment.id]: height }
+        );
       }
     );
   };
 
   return (
     <View style={styles.commentDebateSection}>
-      <View style={[styles.commentDivider, styles.debateDivider]} />
       <View style={styles.commentCarouselViewport}>
         <CommentThreadScroller
           width={carouselWidth}
+          height={comments[activeIndex] ? commentHeights[comments[activeIndex].id] : undefined}
           items={comments}
           slideCount={comments.length}
           request={scrollRequest}
@@ -281,7 +288,7 @@ function CommentDebateSection({
         {comments.map((comment, index) => (
           <View
             key={comment.id}
-            style={[styles.threadDot, index === activeIndex && styles.threadDotActive]}
+            style={[styles.debateThreadDot, index === activeIndex && styles.debateThreadDotActive]}
           />
         ))}
       </View>
@@ -300,29 +307,36 @@ function FlatListScrollViewBridge({
   return <ScrollView {...props} scrollViewRef={ref} />;
 }
 
-function CommentThreadScroller({
+function CommentThreadScroller<T extends { id: string }>({
   width,
+  height,
   items,
   slideCount,
   request,
   onLayout,
   renderItem,
+  extraData,
+  onUserScrollBegin,
   onScrollPositionChange,
   onMomentumScrollEnd,
   children,
 }: {
   width: number;
-  items: CommentItem[];
+  height?: number;
+  items: T[];
   slideCount: number;
   request?: ThreadScrollRequest;
   onLayout: (event: LayoutChangeEvent) => void;
-  renderItem: (item: CommentItem, index: number) => ReactNode;
+  renderItem: (item: T, index: number) => ReactNode;
+  extraData?: unknown;
+  onUserScrollBegin?: () => void;
   onScrollPositionChange?: (offset: number) => void;
   onMomentumScrollEnd: (event: NativeSyntheticEvent<NativeScrollEvent>) => void;
   children: ReactNode;
 }) {
   const [translateX] = useState(() => new Animated.Value(0));
-  const listRef = useRef<FlatList<CommentItem>>(null);
+  const listRef = useRef<FlatList<T>>(null);
+  const appliedRequestToken = useRef<number | null>(null);
   const [nativeLayout, setNativeLayout] = useState<{ width: number; height: number } | null>(null);
   const [nativeContentSize, setNativeContentSize] = useState<{ width: number; height: number } | null>(null);
 
@@ -339,8 +353,10 @@ function CommentThreadScroller({
   useLayoutEffect(() => {
     if (Platform.OS === 'web' || request?.offset === undefined) return;
     if (!width || !nativeLayout || !nativeContentSize) return;
-    const offset = request.offset;
-    listRef.current?.scrollToOffset({ offset, animated: false });
+    if (appliedRequestToken.current === request.token || !listRef.current) return;
+    if (nativeContentSize.width + 1 < request.offset + width) return;
+    appliedRequestToken.current = request.token;
+    listRef.current.scrollToOffset({ offset: request.offset, animated: false });
   }, [
     nativeContentSize,
     nativeLayout,
@@ -351,8 +367,8 @@ function CommentThreadScroller({
 
   if (Platform.OS === 'web') {
     return (
-      <View style={{ width, overflow: 'hidden' }} onLayout={onLayout}>
-        <Animated.View style={{ flexDirection: 'row', transform: [{ translateX }] }}>
+      <View style={{ width, height, overflow: 'hidden' }} onLayout={onLayout}>
+        <Animated.View style={{ flexDirection: 'row', alignItems: 'flex-start', transform: [{ translateX }] }}>
           {children}
         </Animated.View>
       </View>
@@ -384,7 +400,10 @@ function CommentThreadScroller({
   return (
     <FlatList
       ref={listRef}
+      style={height === undefined ? undefined : { height }}
+      contentContainerStyle={{ alignItems: 'flex-start' }}
       data={items}
+      extraData={extraData}
       renderItem={({ item, index }) => (
         <View style={{ width }}>
           {renderItem(item, index)}
@@ -397,7 +416,12 @@ function CommentThreadScroller({
       decelerationRate="fast"
       snapToInterval={width}
       snapToAlignment="start"
+      nestedScrollEnabled
       onLayout={handleNativeLayout}
+      onScrollBeginDrag={() => {
+        if (request) appliedRequestToken.current = request.token;
+        onUserScrollBegin?.();
+      }}
       onScroll={handleNativeScroll}
       scrollEventThrottle={16}
       onContentSizeChange={handleNativeContentSizeChange}
@@ -527,7 +551,6 @@ export default function MainDebateScreen() {
 
   const scrollRef = useRef<ComponentRef<typeof ScrollView>>(null);
   const mainScrollRef = useRef<ComponentRef<typeof ScrollView>>(null);
-  const feedCommentFocusTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const loadDebateData = async (showLoader = true) => {
     try {
@@ -1119,7 +1142,7 @@ export default function MainDebateScreen() {
   const handleCommentDebatePress = (commentId: string) => {
     setCollapsedCommentDebates((current) => ({
       ...current,
-      [commentId]: !current[commentId],
+      [commentId]: !(current[commentId] ?? true),
     }));
   };
 
@@ -1133,6 +1156,7 @@ export default function MainDebateScreen() {
   const [replyingTo, setReplyingTo] = useState<{ threadRootId: string; commentId: string } | null>(null);
   const [replyingToDebate, setReplyingToDebate] = useState<{ rootCommentId: string; segmentId: string } | null>(null);
   const [activeThreadCommentIds, setActiveThreadCommentIds] = useState<Record<string, string>>({});
+  const [threadCommentHeights, setThreadCommentHeights] = useState<Record<string, number>>({});
   const [threadScrollRequests, setThreadScrollRequests] = useState<Record<string, ThreadScrollRequest>>({});
   const [threadCarouselWidth, setThreadCarouselWidth] = useState(screenWidth);
   const newCommentInputRef = useRef<ComponentRef<typeof TextInput>>(null);
@@ -1145,6 +1169,8 @@ export default function MainDebateScreen() {
   const commentThreadRefs = useRef<Record<string, ComponentRef<typeof View> | null>>({});
   const pendingVerticalThreadScroll = useRef<string | null>(null);
   const pendingVerticalThreadScrollY = useRef<number | null>(null);
+  const verticalThreadScrollFrameScheduled = useRef(false);
+  const pendingCommentHighlight = useRef<{ commentId: string; threadRootId: string } | null>(null);
   const nativeThreadScrollRetryTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const nativeThreadScrollRetryScheduled = useRef(false);
   const mainScrollContentHeight = useRef(0);
@@ -1171,8 +1197,54 @@ export default function MainDebateScreen() {
       mainScrollContentHeight.current - mainScrollViewportHeight.current
     );
     const targetY = Math.max(0, threadTop - 12);
-    return Platform.OS === 'web' ? Math.min(targetY, maxScrollY) : targetY;
+    return Math.min(targetY, maxScrollY);
   }, []);
+
+  const highlightFeedComment = useCallback((commentId: string, threadRootId: string) => {
+    setFeedCommentFocus({ commentId, threadRootId });
+  }, []);
+
+  useEffect(() => {
+    if (__DEV__ && Platform.OS === 'ios') {
+      console.log('[comment-highlight]', feedCommentFocus ? 'active' : 'inactive');
+    }
+    if (!feedCommentFocus) return;
+    const timerStarted = Date.now();
+    const shortTimer = __DEV__ && Platform.OS === 'ios'
+      ? setTimeout(() => console.log('[comment-highlight] short timer', Date.now() - timerStarted), 250)
+      : null;
+    const frame = __DEV__ && Platform.OS === 'ios'
+      ? requestAnimationFrame(() => console.log('[comment-highlight] frame', Date.now() - timerStarted))
+      : null;
+    const timer = setTimeout(() => {
+      if (__DEV__ && Platform.OS === 'ios') console.log('[comment-highlight] timer fired', Date.now() - timerStarted);
+      setFeedCommentFocus(null);
+    }, 2000);
+    return () => {
+      if (__DEV__ && Platform.OS === 'ios') console.log('[comment-highlight] timer cleared');
+      if (shortTimer !== null) clearTimeout(shortTimer);
+      if (frame !== null) cancelAnimationFrame(frame);
+      clearTimeout(timer);
+    };
+  }, [feedCommentFocus]);
+
+  const finishCommentThreadScroll = useCallback((threadRootId: string) => {
+    pendingVerticalThreadScroll.current = null;
+    pendingVerticalThreadScrollY.current = null;
+    if (nativeThreadScrollRetryTimer.current) {
+      clearTimeout(nativeThreadScrollRetryTimer.current);
+      nativeThreadScrollRetryTimer.current = null;
+    }
+    nativeThreadScrollRetryScheduled.current = false;
+    const pendingHighlight = pendingCommentHighlight.current;
+    if (pendingHighlight?.threadRootId === threadRootId) {
+      pendingCommentHighlight.current = null;
+      highlightFeedComment(pendingHighlight.commentId, threadRootId);
+    }
+    if (Platform.OS !== 'web' && commentId) {
+      setAcknowledgedCommentJumpId(commentId);
+    }
+  }, [commentId, highlightFeedComment]);
 
   const scrollToCommentThread = useCallback((threadRootId: string) => {
     if (pendingVerticalThreadScroll.current !== threadRootId) {
@@ -1185,28 +1257,26 @@ export default function MainDebateScreen() {
     }
     pendingVerticalThreadScroll.current = threadRootId;
     if (!mainScrollRef.current) return;
+    if (verticalThreadScrollFrameScheduled.current) return;
+    verticalThreadScrollFrameScheduled.current = true;
 
     requestAnimationFrame(() => {
-      if (pendingVerticalThreadScroll.current !== threadRootId || !mainScrollRef.current) return;
+      verticalThreadScrollFrameScheduled.current = false;
+      const threadRootId = pendingVerticalThreadScroll.current;
+      if (!threadRootId || !mainScrollRef.current) return;
 
       const issueScroll = (targetY: number) => {
         if (pendingVerticalThreadScroll.current !== threadRootId || !mainScrollRef.current) return;
-        pendingVerticalThreadScrollY.current = targetY;
-        mainScrollRef.current.scrollTo({ y: targetY, animated: Platform.OS === 'web' });
-
         if (Math.abs(mainScrollOffset.current - targetY) <= 16) {
-          pendingVerticalThreadScroll.current = null;
-          pendingVerticalThreadScrollY.current = null;
-          if (nativeThreadScrollRetryTimer.current) {
-            clearTimeout(nativeThreadScrollRetryTimer.current);
-            nativeThreadScrollRetryTimer.current = null;
-          }
-          nativeThreadScrollRetryScheduled.current = false;
-          if (Platform.OS !== 'web' && commentId) {
-            setAcknowledgedCommentJumpId(commentId);
-          }
+          finishCommentThreadScroll(threadRootId);
           return;
         }
+        if (
+          pendingVerticalThreadScrollY.current !== null &&
+          Math.abs(pendingVerticalThreadScrollY.current - targetY) < 1
+        ) return;
+        pendingVerticalThreadScrollY.current = targetY;
+        mainScrollRef.current.scrollTo({ y: targetY, animated: Platform.OS === 'web' });
 
         if (Platform.OS !== 'web' && !nativeThreadScrollRetryScheduled.current) {
           nativeThreadScrollRetryScheduled.current = true;
@@ -1242,14 +1312,22 @@ export default function MainDebateScreen() {
       threadView.measureLayout(
         scrollContentView,
         (_x, y) => {
-          issueScroll(Math.max(0, y - 12));
+          const maxScrollY = Math.max(0, mainScrollContentHeight.current - mainScrollViewportHeight.current);
+          issueScroll(Math.min(Math.max(0, y - 12), maxScrollY));
         },
         () => {
           console.error('Could not measure the comment thread position:', threadRootId);
+          issueScroll(layoutTargetY);
         }
       );
     });
-  }, [commentId, getCommentThreadScrollTarget]);
+  }, [finishCommentThreadScroll, getCommentThreadScrollTarget]);
+
+  const focusCommentOnScroll = useCallback((targetCommentId: string, threadRootId: string) => {
+    setFeedCommentFocus(null);
+    pendingCommentHighlight.current = { commentId: targetCommentId, threadRootId };
+    scrollToCommentThread(threadRootId);
+  }, [scrollToCommentThread]);
 
   const acknowledgeCommentThreadScroll = useCallback((event: NativeSyntheticEvent<NativeScrollEvent>) => {
     const offsetY = event.nativeEvent.contentOffset.y;
@@ -1260,29 +1338,10 @@ export default function MainDebateScreen() {
 
     if (Math.abs(offsetY - targetY) > 16) return;
 
-    pendingVerticalThreadScroll.current = null;
-    pendingVerticalThreadScrollY.current = null;
-    if (nativeThreadScrollRetryTimer.current) {
-      clearTimeout(nativeThreadScrollRetryTimer.current);
-      nativeThreadScrollRetryTimer.current = null;
-    }
-    nativeThreadScrollRetryScheduled.current = false;
-    if (Platform.OS !== 'web' && commentId) {
-      setAcknowledgedCommentJumpId(commentId);
-    }
-  }, [commentId]);
-
-  const highlightFeedComment = useCallback((commentId: string, threadRootId: string) => {
-    if (feedCommentFocusTimer.current) clearTimeout(feedCommentFocusTimer.current);
-    setFeedCommentFocus({ commentId, threadRootId });
-    feedCommentFocusTimer.current = setTimeout(() => {
-      setFeedCommentFocus(null);
-      feedCommentFocusTimer.current = null;
-    }, 2000);
-  }, []);
+    finishCommentThreadScroll(pendingThreadRootId);
+  }, [finishCommentThreadScroll]);
 
   useEffect(() => () => {
-    if (feedCommentFocusTimer.current) clearTimeout(feedCommentFocusTimer.current);
     if (nativeThreadScrollRetryTimer.current) clearTimeout(nativeThreadScrollRetryTimer.current);
   }, []);
 
@@ -1330,12 +1389,11 @@ export default function MainDebateScreen() {
       delete pendingThreadTargets.current[threadRootId];
       requestThreadScroll(threadRootId, targetIndex);
       if (focusAndScroll) {
-        highlightFeedComment(targetCommentId, threadRootId);
-        scrollToCommentThread(threadRootId);
+        focusCommentOnScroll(targetCommentId, threadRootId);
       }
       Haptics.selectionAsync();
     });
-  }, [comments, getThreadComments, highlightFeedComment, requestThreadScroll, scrollToCommentThread, threadSlideWidth]);
+  }, [comments, focusCommentOnScroll, getThreadComments, requestThreadScroll, threadSlideWidth]);
 
   const selectThreadReplyTarget = (threadRootId: string, targetCommentId: string) => {
     setPendingReplyTarget({ threadRootId, commentId: targetCommentId });
@@ -1349,8 +1407,7 @@ export default function MainDebateScreen() {
     focusAndScroll = true,
   ) => {
     if (!focusAndScroll) {
-      if (feedCommentFocusTimer.current) clearTimeout(feedCommentFocusTimer.current);
-      feedCommentFocusTimer.current = null;
+      pendingCommentHighlight.current = null;
       setFeedCommentFocus(null);
     }
 
@@ -1371,9 +1428,8 @@ export default function MainDebateScreen() {
       const threadComments = getThreadComments(resolvedThreadRootId);
       const targetIndex = threadComments.findIndex((comment) => comment.id === targetCommentId);
       if (targetIndex >= 0) {
-        if (focusAndScroll) highlightFeedComment(targetCommentId, resolvedThreadRootId);
         requestThreadScroll(resolvedThreadRootId, targetIndex);
-        if (focusAndScroll) scrollToCommentThread(resolvedThreadRootId);
+        if (focusAndScroll) focusCommentOnScroll(targetCommentId, resolvedThreadRootId);
         Haptics.selectionAsync();
         return;
       }
@@ -1382,9 +1438,8 @@ export default function MainDebateScreen() {
     const threadComments = getThreadComments(threadRootId);
     const targetIndex = threadComments.findIndex((comment) => comment.id === targetCommentId);
     if (targetIndex >= 0) {
-      if (focusAndScroll) highlightFeedComment(targetCommentId, threadRootId);
       requestThreadScroll(threadRootId, targetIndex);
-      if (focusAndScroll) scrollToCommentThread(threadRootId);
+      if (focusAndScroll) focusCommentOnScroll(targetCommentId, threadRootId);
       Haptics.selectionAsync();
       return;
     }
@@ -1402,9 +1457,8 @@ export default function MainDebateScreen() {
         );
         if (threadIndex >= 0) {
           delete pendingThreadTargets.current[resolvedThreadRootId];
-          if (focusAndScroll) highlightFeedComment(targetCommentId, resolvedThreadRootId);
           requestThreadScroll(resolvedThreadRootId, threadIndex);
-          if (focusAndScroll) scrollToCommentThread(resolvedThreadRootId);
+          if (focusAndScroll) focusCommentOnScroll(targetCommentId, resolvedThreadRootId);
           Haptics.selectionAsync();
         }
       }
@@ -1415,11 +1469,10 @@ export default function MainDebateScreen() {
     }
   }, [
     comments,
+    focusCommentOnScroll,
     getThreadComments,
-    highlightFeedComment,
     loadCommentPath,
     requestThreadScroll,
-    scrollToCommentThread,
   ]);
 
   useEffect(() => {
@@ -1475,10 +1528,8 @@ export default function MainDebateScreen() {
     }
 
     pendingFeedCommentId.current = null;
-    highlightFeedComment(target.id, threadRootId);
     void navigateToThreadComment(threadRootId, target.id);
-    scrollToCommentThread(threadRootId);
-  }, [commentId, comments, highlightFeedComment, navigateToThreadComment, scrollToCommentThread]);
+  }, [commentId, comments, navigateToThreadComment]);
 
   const renderThreadCommentCard = (
     comment: CommentItem,
@@ -1487,6 +1538,8 @@ export default function MainDebateScreen() {
     onDebateReply?: (() => void) | null,
     referenceComment?: CommentItem,
     debateReplyContext?: DebateReplyContext,
+    isDebateParticipant = false,
+    onDebateCardLayout?: (event: LayoutChangeEvent) => void,
   ) => {
     const isDebateComment = Boolean(referenceComment);
     const isCommentLiked = comment.likes?.some((like) => like.user_id === currentUser?.id);
@@ -1507,32 +1560,46 @@ export default function MainDebateScreen() {
     const avatarUrl = comment.speaker?.avatar
       ? `${process.env.EXPO_PUBLIC_SUPABASE_URL}/storage/v1/object/public/files/${comment.speaker.id}/${comment.speaker.avatar}`
       : null;
+    const avatar = avatarUrl ? (
+      <Image source={{ uri: avatarUrl }} style={[styles.threadAvatar, !isDebateComment && styles.regularCommentAvatar]} />
+    ) : (
+      <View style={[styles.threadGrayAvatar, !isDebateComment && styles.regularCommentAvatar]}>
+        <Text style={styles.threadGrayAvatarText}>{comment.speaker?.username?.[0]?.toUpperCase() || '?'}</Text>
+      </View>
+    );
     const isFeedCommentHighlighted =
       feedCommentFocus?.threadRootId === threadRootId && feedCommentFocus.commentId === comment.id;
 
     return (
       <View style={[styles.commentSlideWrapper, { width: threadSlideWidth }]}>
         <View
+          onLayout={isDebateComment ? onDebateCardLayout : (event) => {
+            const height = event.nativeEvent.layout.height;
+            if (height <= 0) return;
+            setThreadCommentHeights((current) =>
+              current[comment.id] === height ? current : { ...current, [comment.id]: height }
+            );
+          }}
           style={[
-            styles.debateCard,
+            isDebateComment && styles.debateCard,
             styles.commentThreadCard,
+            !isDebateComment && styles.regularCommentLayout,
             feedCommentFocus && !isFeedCommentHighlighted && styles.dimmedCommentThreadCard,
-            isFeedCommentHighlighted && styles.highlightedCommentThreadCard,
+            isDebateComment && isFeedCommentHighlighted && styles.highlightedCommentThreadCard,
           ]}
         >
+          {!isDebateComment && isFeedCommentHighlighted ? (
+            <View pointerEvents="none" style={[StyleSheet.absoluteFill, styles.highlightedCommentThreadCard]} />
+          ) : null}
+          {!isDebateComment ? avatar : null}
+          <View style={!isDebateComment ? styles.regularCommentContent : undefined}>
           <View style={[styles.cardHeader, styles.threadCardHeader]}>
             <View style={styles.cardAuthorRow}>
               <View style={styles.commentAuthor}>
-                {avatarUrl ? (
-                  <Image source={{ uri: avatarUrl }} style={styles.threadAvatar} />
-                ) : (
-                  <View style={styles.threadGrayAvatar}>
-                    <Text style={styles.threadGrayAvatarText}>{comment.speaker?.username?.[0]?.toUpperCase() || '?'}</Text>
-                  </View>
-                )}
+                {isDebateComment ? avatar : null}
                 <Text style={[styles.cardAuthorName, Platform.OS === 'web' && styles.webCardAuthorName]}>{comment.speaker?.username || 'Unknown'}</Text>
                 <Text style={styles.commentTimestamp}>{timeAgo(comment.created_at)}</Text>
-              </View>
+            </View>
             </View>
           </View>
 
@@ -1614,18 +1681,20 @@ export default function MainDebateScreen() {
           ) : null}
 
           <View style={styles.threadCardFooter}>
-            <View style={styles.threadCardActions}>
+            <View style={[styles.threadCardActions, !isDebateComment && styles.regularCommentActions]}>
                 {isDebateComment ? (
-                  <Pressable
-                    onPress={onDebateReply ?? undefined}
-                    disabled={!onDebateReply}
-                    style={[styles.postAction, !onDebateReply && styles.debateReplyDisabled]}
-                    accessibilityRole="button"
-                    accessibilityLabel="Debate"
-                  >
-                    <Swords size={scaleMainDebateUiSize(15)} color="#fbbf24" />
-                    <Text style={styles.postActionText}>Debate</Text>
-                  </Pressable>
+                  isDebateParticipant ? (
+                    <Pressable
+                      onPress={onDebateReply ?? undefined}
+                      disabled={!onDebateReply}
+                      style={[styles.postAction, !onDebateReply && styles.debateReplyDisabled]}
+                      accessibilityRole="button"
+                      accessibilityLabel="Debate"
+                    >
+                      <Swords size={scaleMainDebateUiSize(15)} color="#fbbf24" />
+                      <Text style={styles.postActionText}>Debate</Text>
+                    </Pressable>
+                  ) : null
                 ) : (
                   <>
                     <Pressable
@@ -1649,17 +1718,93 @@ export default function MainDebateScreen() {
                       <MessageCircle size={scaleMainDebateUiSize(19)} color="#b0b0b0" />
                       <Text style={styles.postActionText}>Reply</Text>
                     </Pressable>
-                    {comment.is_debatable ? (
-                      <Pressable onPress={() => handleCommentDebatePress(comment.id)} style={styles.postAction}>
+                    {commentDebates[comment.id] ? (
+                      <Pressable
+                        onPress={() => handleCommentDebatePress(comment.id)}
+                        style={styles.postAction}
+                        accessibilityRole="button"
+                        accessibilityLabel={(collapsedCommentDebates[comment.id] ?? true) ? 'Show debates' : 'Hide debates'}
+                      >
                         <Swords size={scaleMainDebateUiSize(15)} color="#b0b0b0" />
+                        <Text style={styles.postActionText}>
+                          {(collapsedCommentDebates[comment.id] ?? true) ? 'Show debates' : 'Hide debates'}
+                        </Text>
                       </Pressable>
                     ) : null}
                   </>
                 )}
             </View>
           </View>
+          </View>
         </View>
       </View>
+    );
+  };
+
+  const renderActiveCommentDebates = (targetComment: CommentItem | undefined, threadRootId: string) => {
+    if (!targetComment) return null;
+    const debate = commentDebates[targetComment.id];
+    if (!debate || (collapsedCommentDebates[targetComment.id] ?? true)) return null;
+    const debateComments: DebateThreadComment[] = debate.segments.map((segment) => ({
+      id: segment.id,
+      post_id: rootPost?.id ?? '',
+      speaker_id: segment.speaker_id,
+      text: segment.text,
+      file: segment.file,
+      parent_comment_id: null,
+      reply_to_comment_id: null,
+      is_debatable: false,
+      created_at: segment.created_at,
+      speaker: segment.speaker as User | undefined,
+      likes: [],
+      reposts: [],
+      round_number: segment.round_number,
+    }));
+    const lastSegment = debate.segments[debate.segments.length - 1];
+    const nextSpeakerId = !lastSegment
+      ? debate.challenger_id
+      : lastSegment.side === 'challenger'
+        ? debate.opponent_id
+        : debate.challenger_id;
+    const isDebateParticipant = Boolean(
+      currentUser?.id &&
+      (currentUser.id === debate.challenger_id ||
+        currentUser.id === debate.opponent_id)
+    );
+    const canReply = Boolean(isDebateParticipant && currentUser?.id === nextSpeakerId);
+
+    return (
+      <CommentDebateSection
+        key={debate.id}
+        targetComment={targetComment}
+        width={threadSlideWidth}
+        comments={debateComments}
+        onPressRootComment={(commentId) => {
+          void navigateToThreadComment(threadRootId, commentId);
+        }}
+        renderComment={(debateComment, referenceComment, isActive, replyContext, onCardLayout) =>
+          renderThreadCommentCard(
+            debateComment,
+            threadRootId,
+            isActive,
+            canReply && debateComment.id === lastSegment?.id
+              ? () => {
+                  setReplyingTo(null);
+                  setReplyingToDebate({
+                    rootCommentId: targetComment.id,
+                    segmentId: debateComment.id,
+                  });
+                  setReplyMode('comment');
+                  requestAnimationFrame(() => newCommentInputRef.current?.focus());
+                }
+              : null,
+            referenceComment,
+            replyContext,
+            isDebateParticipant,
+            onCardLayout
+          )
+        }
+      />
     );
   };
 
@@ -1712,7 +1857,10 @@ export default function MainDebateScreen() {
       updateComment(targetComment.id, (comment) => ({ ...comment, is_debatable: true }));
     } catch (error) {
       console.error('Error creating comment-rooted debate:', error);
-      Alert.alert('Error', 'The debate could not be started. Please try again.');
+      Alert.alert(
+        'Error',
+        error instanceof Error ? error.message : 'The debate could not be started. Please try again.'
+      );
       return;
     }
 
@@ -1755,6 +1903,10 @@ export default function MainDebateScreen() {
       }
       if (targetComment.speaker_id === currentUser.id) {
         Alert.alert('Invalid action', 'You cannot debate your own comment.');
+        return;
+      }
+      if (commentDebates[targetComment.id]) {
+        Alert.alert('Cannot start debate', 'This comment already has a debate.');
         return;
       }
     }
@@ -2313,6 +2465,12 @@ export default function MainDebateScreen() {
                       0,
                       threadComments.findIndex((item) => item.id === activeThreadCommentId)
                     );
+                    const activeThreadComment = threadComments[activeThreadIndex];
+                    const isDebateExpanded = Boolean(
+                      activeThreadComment &&
+                      commentDebates[activeThreadComment.id] &&
+                      !(collapsedCommentDebates[activeThreadComment.id] ?? true)
+                    );
                     const webWindowStart = Math.max(0, activeThreadIndex - 1);
                     const webWindowEnd = Math.min(threadComments.length, activeThreadIndex + 2);
 
@@ -2341,9 +2499,15 @@ export default function MainDebateScreen() {
                         >
                           <CommentThreadScroller
                             width={threadSlideWidth}
+                            height={activeThreadComment ? threadCommentHeights[activeThreadComment.id] : undefined}
                             items={threadComments}
+                            extraData={feedCommentFocus}
                             slideCount={threadComments.length}
                             request={threadScrollRequests[comment.id]}
+                            onUserScrollBegin={() => {
+                              pendingCommentHighlight.current = null;
+                              setFeedCommentFocus(null);
+                            }}
                             renderItem={(item) => renderThreadCommentCard(
                               item,
                               comment.id,
@@ -2418,7 +2582,8 @@ export default function MainDebateScreen() {
                             </View>
                           ) : null}
                         </View>
-                        <View style={styles.threadPagination}>
+                        <View style={[styles.threadPagination, isDebateExpanded && styles.connectedThreadPagination]}>
+                          {isDebateExpanded ? <View pointerEvents="none" style={styles.debateConnector} /> : null}
                           {Array.from({ length: threadComments.length }).map((_, index) => (
                             <View
                               key={index}
@@ -2429,67 +2594,7 @@ export default function MainDebateScreen() {
                             />
                           ))}
                         </View>
-                        {threadComments.map((threadComment) => {
-                          const commentDebate = commentDebates[threadComment.id];
-                          if (!commentDebate || collapsedCommentDebates[threadComment.id]) return null;
-                          const debateComments: DebateThreadComment[] = commentDebate.segments.map((segment) => ({
-                            id: segment.id,
-                            post_id: rootPost?.id ?? '',
-                            speaker_id: segment.speaker_id,
-                            text: segment.text,
-                            file: segment.file,
-                            parent_comment_id: null,
-                            reply_to_comment_id: null,
-                            is_debatable: false,
-                            created_at: segment.created_at,
-                            speaker: segment.speaker as User | undefined,
-                            likes: [],
-                            reposts: [],
-                            round_number: segment.round_number,
-                          }));
-                          const lastDebateSegment = commentDebate.segments[commentDebate.segments.length - 1];
-                          const nextDebateSpeakerId = !lastDebateSegment
-                            ? commentDebate.challenger_id
-                            : lastDebateSegment.side === 'challenger'
-                              ? commentDebate.opponent_id
-                              : commentDebate.challenger_id;
-                          const canReplyToDebate = Boolean(
-                            currentUser?.id &&
-                            (currentUser.id === commentDebate.challenger_id ||
-                              currentUser.id === commentDebate.opponent_id) &&
-                            currentUser.id === nextDebateSpeakerId
-                          );
-
-                          return (
-                            <CommentDebateSection
-                              key={commentDebate.id}
-                              targetComment={threadComment}
-                              width={threadSlideWidth}
-                              comments={debateComments}
-                              onPressRootComment={(targetCommentId) => {
-                                void navigateToThreadComment(comment.id, targetCommentId);
-                              }}
-                              renderComment={(debateComment, referenceComment, isActive, replyContext) => renderThreadCommentCard(
-                                debateComment,
-                                comment.id,
-                                isActive,
-                                canReplyToDebate && debateComment.id === lastDebateSegment?.id
-                                  ? () => {
-                                      setReplyingTo(null);
-                                      setReplyingToDebate({
-                                        rootCommentId: threadComment.id,
-                                        segmentId: debateComment.id,
-                                      });
-                                      setReplyMode('comment');
-                                      requestAnimationFrame(() => newCommentInputRef.current?.focus());
-                                    }
-                                  : null,
-                                referenceComment,
-                                replyContext
-                              )}
-                            />
-                          );
-                        })}
+                        {renderActiveCommentDebates(activeThreadComment, comment.id)}
                         <View style={styles.commentDivider} />
                       </View>
                     );
@@ -3127,12 +3232,16 @@ const styles = createCompactStyleSheet(
     position: 'relative',
   },
   commentDebateSection: {
-    marginTop: 6,
-    marginBottom: 8,
+    width: '100%',
     alignItems: 'center',
   },
-  debateDivider: {
-    marginBottom: 12,
+  debateConnector: {
+    position: 'absolute',
+    top: 0,
+    bottom: 0,
+    left: '10%',
+    width: 1,
+    backgroundColor: 'rgba(34, 211, 238, 0.65)',
   },
   commentCarouselViewport: {
     width: '100%',
@@ -3149,6 +3258,19 @@ const styles = createCompactStyleSheet(
     minHeight: 0,
     justifyContent: 'flex-start',
     padding: 9,
+  },
+  regularCommentLayout: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 10,
+    borderWidth: 0,
+    borderColor: 'transparent',
+    shadowOpacity: 0,
+    elevation: 0,
+  },
+  regularCommentContent: {
+    flex: 1,
+    minWidth: 0,
   },
   dimmedCommentThreadCard: {
     opacity: 0.4,
@@ -3195,6 +3317,11 @@ const styles = createCompactStyleSheet(
     height: 28,
     borderRadius: 14,
   },
+  regularCommentAvatar: {
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+  },
   threadGrayAvatar: {
     width: 28,
     height: 28,
@@ -3219,6 +3346,11 @@ const styles = createCompactStyleSheet(
     alignItems: 'center',
     gap: 14,
   },
+  regularCommentActions: {
+    flexShrink: 1,
+    flexWrap: 'wrap',
+    gap: 8,
+  },
   debateReplyDisabled: {
     opacity: 0.4,
   },
@@ -3231,6 +3363,12 @@ const styles = createCompactStyleSheet(
     marginTop: 6,
     marginBottom: 6,
   },
+  connectedThreadPagination: {
+    width: '100%',
+    minHeight: 16,
+    marginTop: 0,
+    marginBottom: 0,
+  },
   threadDot: {
     width: 5,
     height: 5,
@@ -3239,6 +3377,15 @@ const styles = createCompactStyleSheet(
   },
   threadDotActive: {
     backgroundColor: 'rgba(34, 211, 238, 0.65)',
+  },
+  debateThreadDot: {
+    width: 5,
+    height: 5,
+    borderRadius: 3,
+    backgroundColor: '#454545',
+  },
+  debateThreadDotActive: {
+    backgroundColor: '#fbbf24',
   },
   threadCardHeader: {
     marginBottom: 3,
