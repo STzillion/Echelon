@@ -58,8 +58,8 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 
 const MAIN_DEBATE_SIZE_SCALE = 1.05;
 const COMMENT_CARD_WIDTH_PERCENT = 90;
-const INLINE_DEBATE_CARD_WIDTH_PERCENT = 85;
-const INLINE_DEBATE_CARD_MARGIN_PERCENT = 5;
+const INLINE_DEBATE_CARD_WIDTH_PERCENT = 79;
+const INLINE_DEBATE_CARD_MARGIN_PERCENT = 4;
 const MAIN_DEBATE_UNSCALED_INDICATORS = new Set([
   'dot',
   'dotActive',
@@ -158,37 +158,46 @@ type DebateThreadComment = CommentItem & {
   round_number: number;
 };
 
-type DebateReplyContext = {
-  target: CommentItem;
-  isRoot: boolean;
+type DebateReference = {
+  comment: CommentItem;
   onPress: () => void;
+  accessibilityLabel: string;
 };
 
 function CommentDebateSection({
   targetComment,
   width,
   comments,
-  renderComment,
+  connectorX,
   onPressRootComment,
+  renderComment,
 }: {
   targetComment: CommentItem;
   width: number;
   comments: DebateThreadComment[];
+  connectorX: number;
+  onPressRootComment: (commentId: string) => void;
   renderComment: (
     comment: DebateThreadComment,
-    referenceComment: CommentItem,
+    reference: DebateReference,
     isActive: boolean,
-    replyContext: DebateReplyContext,
     onCardLayout: (event: LayoutChangeEvent) => void,
+    onAuthorLayout: (event: LayoutChangeEvent) => void,
   ) => ReactNode;
-  onPressRootComment: (commentId: string) => void;
 }) {
   const [activeIndex, setActiveIndex] = useState(0);
   const [commentHeights, setCommentHeights] = useState<Record<string, number>>({});
+  const [authorHeights, setAuthorHeights] = useState<Record<string, number>>({});
   const [scrollRequest, setScrollRequest] = useState<ThreadScrollRequest>();
   const carouselWidth = Math.max(width, 1);
   const webWindowStart = Math.max(0, activeIndex - 1);
   const webWindowEnd = Math.min(comments.length, activeIndex + 2);
+  const activeComment = comments[activeIndex];
+  const cardLeft = carouselWidth *
+    (100 - INLINE_DEBATE_CARD_WIDTH_PERCENT - INLINE_DEBATE_CARD_MARGIN_PERCENT) / 100;
+  const connectorBranchLeft = activeIndex > 0 ? 0 : Math.min(connectorX, cardLeft);
+  const avatarCenterY = styles.inlineDebateCard.padding + styles.debateCard.borderWidth +
+    (activeComment ? authorHeights[activeComment.id] ?? styles.threadAvatar.height : 0) / 2;
 
   const goToPage = (index: number) => {
     const boundedIndex = Math.max(0, Math.min(index, comments.length - 1));
@@ -206,36 +215,33 @@ function CommentDebateSection({
 
   const renderCommentAtIndex = (index: number) => {
     const comment = comments[index];
-    let replyTargetIndex = -1;
-    comments.forEach((candidate, candidateIndex) => {
-      if (
-        candidate.round_number < comment.round_number &&
-        (replyTargetIndex < 0 ||
-          candidate.round_number > comments[replyTargetIndex].round_number)
-      ) {
-        replyTargetIndex = candidateIndex;
-      }
-    });
-    const isRootReply = replyTargetIndex < 0;
     return renderComment(
       comment,
-      targetComment,
-      activeIndex === index,
       {
-        target: isRootReply ? targetComment : comments[replyTargetIndex],
-        isRoot: isRootReply,
+        comment: targetComment,
         onPress: () => {
-          if (isRootReply) {
+          if (index === 0) {
             onPressRootComment(targetComment.id);
           } else {
-            goToPage(replyTargetIndex);
+            goToPage(index - 1);
           }
         },
+        accessibilityLabel: index === 0
+          ? `Go to debated comment by ${targetComment.speaker?.username || 'user'}`
+          : `Go to previous debate response by ${comments[index - 1].speaker?.username || 'user'}`,
       },
+      activeIndex === index,
       (event) => {
         const height = event.nativeEvent.layout.height;
         if (height <= 0) return;
         setCommentHeights((current) =>
+          current[comment.id] === height ? current : { ...current, [comment.id]: height }
+        );
+      },
+      (event) => {
+        const height = event.nativeEvent.layout.height;
+        if (height <= 0) return;
+        setAuthorHeights((current) =>
           current[comment.id] === height ? current : { ...current, [comment.id]: height }
         );
       }
@@ -244,6 +250,32 @@ function CommentDebateSection({
 
   return (
     <View style={styles.commentDebateSection}>
+      {activeComment ? (
+        <>
+          <View
+            pointerEvents="none"
+            style={[
+              styles.debateConnector,
+              {
+                left: connectorX - styles.debateConnector.width / 2,
+                bottom: undefined,
+                height: avatarCenterY,
+              },
+            ]}
+          />
+          <View
+            pointerEvents="none"
+            style={[
+              styles.debateConnectorBranch,
+              {
+                top: avatarCenterY - styles.debateConnectorBranch.height / 2,
+                left: connectorBranchLeft,
+                width: Math.max(connectorX, cardLeft) - connectorBranchLeft + styles.debateConnector.width / 2,
+              },
+            ]}
+          />
+        </>
+      ) : null}
       <View style={styles.commentCarouselViewport}>
         <CommentThreadScroller
           width={carouselWidth}
@@ -539,6 +571,7 @@ export default function MainDebateScreen() {
   const {
     debate,
     targetComment: debateTargetComment,
+    segments: activeDebateSegments,
     load: loadDebate,
     submitSegment,
   } = useDebate();
@@ -1543,12 +1576,19 @@ export default function MainDebateScreen() {
     threadRootId: string,
     isActive: boolean,
     onDebateReply?: (() => void) | null,
-    referenceComment?: CommentItem,
-    debateReplyContext?: DebateReplyContext,
+    debateReference?: DebateReference,
     isDebateParticipant = false,
     onDebateCardLayout?: (event: LayoutChangeEvent) => void,
+    onDebateAuthorLayout?: (event: LayoutChangeEvent) => void,
   ) => {
+    const referenceComment = debateReference?.comment;
     const isDebateComment = Boolean(referenceComment);
+    const commentDebate = referenceComment ? commentDebates[referenceComment.id] : undefined;
+    const debateOpponentName = commentDebate && (
+      comment.speaker_id === commentDebate.challenger_id
+        ? commentDebate.opponent?.username || referenceComment?.speaker?.username
+        : commentDebate.challenger?.username
+    );
     const isCommentLiked = comment.likes?.some((like) => like.user_id === currentUser?.id);
     const isCommentReposted = comment.reposts?.some((repost: any) => repost.user_id === currentUser?.id);
     const replyTargetId = onDebateReply === undefined && !referenceComment
@@ -1568,9 +1608,9 @@ export default function MainDebateScreen() {
       ? `${process.env.EXPO_PUBLIC_SUPABASE_URL}/storage/v1/object/public/files/${comment.speaker.id}/${comment.speaker.avatar}`
       : null;
     const avatar = avatarUrl ? (
-      <Image source={{ uri: avatarUrl }} style={[styles.threadAvatar, !isDebateComment && styles.regularCommentAvatar]} />
+      <Image source={{ uri: avatarUrl }} style={[styles.threadAvatar, !isDebateComment && styles.regularCommentAvatar, !isDebateComment && styles.regularCommentShift]} />
     ) : (
-      <View style={[styles.threadGrayAvatar, !isDebateComment && styles.regularCommentAvatar]}>
+      <View style={[styles.threadGrayAvatar, !isDebateComment && styles.regularCommentAvatar, !isDebateComment && styles.regularCommentShift]}>
         <Text style={styles.threadGrayAvatarText}>{comment.speaker?.username?.[0]?.toUpperCase() || '?'}</Text>
       </View>
     );
@@ -1607,7 +1647,8 @@ export default function MainDebateScreen() {
                 styles.debateConnector,
                 {
                   left: styles.regularCommentLayout.paddingLeft +
-                    styles.regularCommentAvatar.width / 2 - styles.debateConnector.width / 2,
+                    styles.regularCommentAvatar.width / 2 + styles.regularCommentShift.left -
+                    styles.debateConnector.width / 2,
                   top: styles.commentThreadCard.padding + styles.regularCommentAvatar.height,
                 },
               ]}
@@ -1624,9 +1665,9 @@ export default function MainDebateScreen() {
             />
           ) : null}
           {!isDebateComment ? avatar : null}
-          <View style={!isDebateComment ? styles.regularCommentContent : undefined}>
+          <View style={!isDebateComment ? [styles.regularCommentContent, styles.regularCommentShift] : undefined}>
           <View style={[styles.cardHeader, styles.threadCardHeader]}>
-            <View style={styles.cardAuthorRow}>
+            <View style={styles.cardAuthorRow} onLayout={isDebateComment ? onDebateAuthorLayout : undefined}>
               <View style={styles.commentAuthor}>
                 {isDebateComment ? avatar : null}
                 <Text style={[
@@ -1640,41 +1681,19 @@ export default function MainDebateScreen() {
             </View>
           </View>
 
-          {debateReplyContext ? (
+          {debateReference ? (
             <Pressable
-              style={styles.commentReplyContext}
-              onPress={debateReplyContext.onPress}
+              onPress={debateReference.onPress}
               accessibilityRole="button"
-              accessibilityLabel={`${debateReplyContext.isRoot ? 'Go to debated comment' : 'Go to previous debate segment'} by ${debateReplyContext.target.speaker?.username || 'user'}`}
+              accessibilityLabel={debateReference.accessibilityLabel}
+              hitSlop={4}
             >
-              <Text style={styles.commentReplyAttribution}>
-                {`${debateReplyContext.isRoot ? 'Debating' : 'Debate reply to'} @${debateReplyContext.target.speaker?.username || 'user'}`}
-              </Text>
-              <Text
-                style={[styles.commentReplyExcerpt, Platform.OS === 'web' && styles.webCommentReplyExcerpt]}
-                numberOfLines={2}
-              >
-                {debateReplyContext.target.text || (debateReplyContext.target.file?.endsWith('.mp4') ? 'Video' : debateReplyContext.target.file ? 'Photo' : debateReplyContext.isRoot ? 'View comment' : 'View debate response')}
+              <Text style={[styles.commentReplyAttribution, styles.debateParticipantLabel]}>
+                {`@${comment.speaker?.username || 'user'} is debating @${debateOpponentName || 'user'}`}
               </Text>
             </Pressable>
-          ) : referenceComment ? (
-            <Pressable
-              style={styles.commentReplyContext}
-              onPress={() => void navigateToThreadComment(threadRootId, referenceComment.id)}
-              accessibilityRole="button"
-              accessibilityLabel={`Go to comment by ${referenceComment.speaker?.username || 'user'}`}
-            >
-              <Text style={styles.commentReplyAttribution}>
-                {`Debating @${referenceComment.speaker?.username || 'user'}`}
-              </Text>
-              <Text
-                style={[styles.commentReplyExcerpt, Platform.OS === 'web' && styles.webCommentReplyExcerpt]}
-                numberOfLines={2}
-              >
-                {referenceComment.text || (referenceComment.file?.endsWith('.mp4') ? 'Video' : referenceComment.file ? 'Photo' : 'View comment')}
-              </Text>
-            </Pressable>
-          ) : replyTargetId ? (
+          ) : null}
+          {replyTargetId ? (
             <Pressable
               style={styles.commentReplyContext}
               onPress={() => void navigateToThreadComment(threadRootId, replyTargetId, false)}
@@ -1799,7 +1818,11 @@ export default function MainDebateScreen() {
     );
   };
 
-  const renderActiveCommentDebates = (targetComment: CommentItem | undefined, threadRootId: string) => {
+  const renderActiveCommentDebates = (
+    targetComment: CommentItem | undefined,
+    threadRootId: string,
+    connectorX: number
+  ) => {
     if (!targetComment) return null;
     const debate = commentDebates[targetComment.id];
     if (!debate || (collapsedCommentDebates[targetComment.id] ?? true)) return null;
@@ -1837,10 +1860,11 @@ export default function MainDebateScreen() {
         targetComment={targetComment}
         width={threadSlideWidth}
         comments={debateComments}
+        connectorX={connectorX}
         onPressRootComment={(commentId) => {
           void navigateToThreadComment(threadRootId, commentId);
         }}
-        renderComment={(debateComment, referenceComment, isActive, replyContext, onCardLayout) =>
+        renderComment={(debateComment, reference, isActive, onCardLayout, onAuthorLayout) =>
           renderThreadCommentCard(
             debateComment,
             threadRootId,
@@ -1856,10 +1880,10 @@ export default function MainDebateScreen() {
                   requestAnimationFrame(() => newCommentInputRef.current?.focus());
                 }
               : null,
-            referenceComment,
-            replyContext,
+            reference,
             isDebateParticipant,
-            onCardLayout
+            onCardLayout,
+            onAuthorLayout
           )
         }
       />
@@ -2149,6 +2173,9 @@ export default function MainDebateScreen() {
 
   const totalVotes = opVotes + challengerVotes;
   const opPercentage = totalVotes > 0 ? (opVotes / totalVotes) * 100 : 50;
+  const hasStartedDebate = Boolean(
+    debate && (activeDebateSegments.length > 0 || debate.challenger_text?.trim() || debate.challenger_file)
+  );
   const canShowNativeCommentJump = Platform.OS !== 'web'
     && Boolean(commentId && rootPost?.id && (comments ?? []).some((comment) => comment.id === commentId));
   const isNativeCommentJumpPending = Platform.OS !== 'web'
@@ -2170,7 +2197,7 @@ export default function MainDebateScreen() {
               <ArrowLeft size={scaleMainDebateUiSize(19)} color="#fff" />
             </Pressable>
 
-            <Text style={styles.topHeaderTitle}>Debate</Text>
+            <Text style={styles.topHeaderTitle}>{hasStartedDebate ? 'Debate' : 'Post'}</Text>
 
             <View style={{ width: scaleMainDebateUiSize(36) }} />
           </View>
@@ -2532,9 +2559,8 @@ export default function MainDebateScreen() {
                     );
                     const avatarConnectorX =
                       threadSlideWidth * (100 - COMMENT_CARD_WIDTH_PERCENT) / 200 +
-                      styles.regularCommentLayout.paddingLeft + styles.regularCommentAvatar.width / 2;
-                    const debateCardLeft = threadSlideWidth *
-                      (100 - INLINE_DEBATE_CARD_WIDTH_PERCENT - INLINE_DEBATE_CARD_MARGIN_PERCENT) / 100;
+                      styles.regularCommentLayout.paddingLeft + styles.regularCommentAvatar.width / 2 +
+                      styles.regularCommentShift.left;
                     const webWindowStart = Math.max(0, activeThreadIndex - 1);
                     const webWindowEnd = Math.min(threadComments.length, activeThreadIndex + 2);
 
@@ -2653,22 +2679,10 @@ export default function MainDebateScreen() {
                           !isDebateExpanded && threadComments.length > 1 && styles.replyPagination,
                         ]}>
                           {isDebateExpanded ? (
-                            <>
-                              <View
-                                pointerEvents="none"
-                                style={[styles.debateConnector, { left: avatarConnectorX - styles.debateConnector.width / 2 }]}
-                              />
-                              <View
-                                pointerEvents="none"
-                                style={[
-                                  styles.debateConnectorBranch,
-                                  {
-                                    left: Math.min(avatarConnectorX, debateCardLeft),
-                                    width: Math.abs(avatarConnectorX - debateCardLeft) + styles.debateConnector.width / 2,
-                                  },
-                                ]}
-                              />
-                            </>
+                            <View
+                              pointerEvents="none"
+                              style={[styles.debateConnector, { left: avatarConnectorX - styles.debateConnector.width / 2 }]}
+                            />
                           ) : null}
                           <View style={styles.commentThreadDots}>
                             {Array.from({ length: threadComments.length }).map((_, index) => (
@@ -2700,7 +2714,7 @@ export default function MainDebateScreen() {
                             </Pressable>
                           ) : null}
                         </View>
-                        {renderActiveCommentDebates(activeThreadComment, comment.id)}
+                        {renderActiveCommentDebates(activeThreadComment, comment.id, avatarConnectorX)}
                         <View style={styles.commentDivider} />
                       </View>
                     );
@@ -2786,7 +2800,7 @@ export default function MainDebateScreen() {
                           : replyingToDebate
                             ? 'Respond'
                             : replyingTo
-                            ? replyMode === 'debate' ? 'Refute' : 'Reply'
+                            ? replyMode === 'debate' ? 'Debate' : 'Reply'
                             : 'Post'}
                       </Text>
                     </Pressable>
@@ -2820,7 +2834,7 @@ export default function MainDebateScreen() {
                     style={styles.commentTypeOption}
                     accessibilityRole="button"
                   >
-                    <Text style={styles.commentTypeOptionText}>Refute</Text>
+                    <Text style={styles.commentTypeOptionText}>Debate</Text>
                   </Pressable>
                   <Pressable
                     onPress={() => {
@@ -3350,7 +3364,6 @@ const styles = createCompactStyleSheet(
   },
   debateConnectorBranch: {
     position: 'absolute',
-    bottom: 0,
     height: 1,
     backgroundColor: 'rgba(34, 211, 238, 0.65)',
   },
@@ -3374,7 +3387,7 @@ const styles = createCompactStyleSheet(
     width: `${INLINE_DEBATE_CARD_WIDTH_PERCENT}%`,
     alignSelf: 'flex-end',
     marginRight: `${INLINE_DEBATE_CARD_MARGIN_PERCENT}%`,
-    padding: 8,
+    padding: 6.5,
   },
   inlineDebateAuthor: {
     fontSize: 14.25,
@@ -3405,6 +3418,9 @@ const styles = createCompactStyleSheet(
     flex: 1,
     minWidth: 0,
   },
+  regularCommentShift: {
+    left: -14,
+  },
   dimmedCommentThreadCard: {
     opacity: 0.4,
   },
@@ -3429,6 +3445,9 @@ const styles = createCompactStyleSheet(
     color: '#22d3ee',
     fontSize: 11,
     fontWeight: '600',
+  },
+  debateParticipantLabel: {
+    marginBottom: 5,
   },
   commentReplyContext: {
     borderLeftWidth: 2,

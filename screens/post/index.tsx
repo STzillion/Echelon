@@ -373,7 +373,7 @@ export default () => {
                       accessibilityState={{ selected: !isDebate }}
                     >
                       <Text style={[styles.postTypeChoiceText, !isDebate && styles.postTypeChoiceTextSelected]}>
-                        View only
+                        Replies Post
                       </Text>
                     </Pressable>
                     <Pressable
