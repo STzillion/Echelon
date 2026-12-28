@@ -10,14 +10,15 @@ export function CommentDebateList({
   onHide,
 }: {
   debates: InlineCommentDebate[];
-  renderDebate: (debate: InlineCommentDebate) => ReactNode;
+  renderDebate: (debate: InlineCommentDebate, connectToNext: boolean) => ReactNode;
   onHide: () => void;
 }) {
   const [visibleCount, setVisibleCount] = useState(1);
+  const visibleDebates = debates.slice(0, visibleCount);
 
   return (
     <View>
-      {debates.slice(0, visibleCount).map(renderDebate)}
+      {visibleDebates.map((debate, index) => renderDebate(debate, index < visibleDebates.length - 1))}
       {visibleCount < debates.length ? (
         <Pressable
           onPress={() => setVisibleCount((count) => count + 1)}

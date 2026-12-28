@@ -170,6 +170,7 @@ function CommentDebateSection({
   width,
   comments,
   connectorX,
+  connectToNext,
   onPressRootComment,
   renderComment,
 }: {
@@ -177,6 +178,7 @@ function CommentDebateSection({
   width: number;
   comments: DebateThreadComment[];
   connectorX: number;
+  connectToNext: boolean;
   onPressRootComment: (commentId: string) => void;
   renderComment: (
     comment: DebateThreadComment,
@@ -251,31 +253,31 @@ function CommentDebateSection({
 
   return (
     <View style={styles.commentDebateSection}>
+      {activeComment || connectToNext ? (
+        <View
+          pointerEvents="none"
+          style={[
+            styles.debateConnector,
+            {
+              left: connectorX - styles.debateConnector.width / 2,
+              bottom: connectToNext ? 0 : undefined,
+              height: connectToNext ? undefined : avatarCenterY,
+            },
+          ]}
+        />
+      ) : null}
       {activeComment ? (
-        <>
-          <View
-            pointerEvents="none"
-            style={[
-              styles.debateConnector,
-              {
-                left: connectorX - styles.debateConnector.width / 2,
-                bottom: undefined,
-                height: avatarCenterY,
-              },
-            ]}
-          />
-          <View
-            pointerEvents="none"
-            style={[
-              styles.debateConnectorBranch,
-              {
-                top: avatarCenterY - styles.debateConnectorBranch.height / 2,
-                left: connectorBranchLeft,
-                width: Math.max(connectorX, cardLeft) - connectorBranchLeft + styles.debateConnector.width / 2,
-              },
-            ]}
-          />
-        </>
+        <View
+          pointerEvents="none"
+          style={[
+            styles.debateConnectorBranch,
+            {
+              top: avatarCenterY - styles.debateConnectorBranch.height / 2,
+              left: connectorBranchLeft,
+              width: Math.max(connectorX, cardLeft) - connectorBranchLeft + styles.debateConnector.width / 2,
+            },
+          ]}
+        />
       ) : null}
       <View style={styles.commentCarouselViewport}>
         <CommentThreadScroller
@@ -1827,7 +1829,7 @@ export default function MainDebateScreen() {
     if (!targetComment) return null;
     const debates = commentDebates[targetComment.id];
     if (!debates?.length || (collapsedCommentDebates[targetComment.id] ?? true)) return null;
-    const renderDebate = (debate: InlineCommentDebate) => {
+    const renderDebate = (debate: InlineCommentDebate, connectToNext: boolean) => {
       const debateComments: DebateThreadComment[] = debate.segments.map((segment) => ({
         id: segment.id,
         post_id: rootPost?.id ?? '',
@@ -1863,6 +1865,7 @@ export default function MainDebateScreen() {
           width={threadSlideWidth}
           comments={debateComments}
           connectorX={connectorX}
+          connectToNext={connectToNext}
           onPressRootComment={(commentId) => {
             void navigateToThreadComment(threadRootId, commentId);
           }}

@@ -39,11 +39,16 @@ function setup(debates) {
     render() {
       const tree = exports.CommentDebateList({
         debates,
-        renderDebate: (debate) => ({ type: 'debate', id: debate.id }),
+        renderDebate: (debate, connectToNext) => ({ type: 'debate', id: debate.id, connectToNext }),
         onHide: () => { hidden++; },
       });
       const [items, showMore, hide] = tree.props.children;
-      return { ids: Array.from(items, (item) => item.id), showMore, hide };
+      return {
+        ids: Array.from(items, (item) => item.id),
+        connectors: Array.from(items, (item) => item.connectToNext),
+        showMore,
+        hide,
+      };
     },
     hidden: () => hidden,
   };
@@ -53,15 +58,18 @@ test('shows one debate initially and reveals one more per tap', () => {
   const subject = setup([{ id: 'first' }, { id: 'second' }, { id: 'third' }]);
   let view = subject.render();
   assert.deepEqual(view.ids, ['first']);
+  assert.deepEqual(view.connectors, [false]);
   assert.equal(view.showMore.props.accessibilityLabel, 'Show more debates');
   assert.equal(view.hide.props.accessibilityLabel, 'Hide debates');
 
   view.showMore.props.onPress();
   view = subject.render();
   assert.deepEqual(view.ids, ['first', 'second']);
+  assert.deepEqual(view.connectors, [true, false]);
   view.showMore.props.onPress();
   view = subject.render();
   assert.deepEqual(view.ids, ['first', 'second', 'third']);
+  assert.deepEqual(view.connectors, [true, true, false]);
   assert.equal(view.showMore, null);
   view.hide.props.onPress();
   assert.equal(subject.hidden(), 1);
