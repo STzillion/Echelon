@@ -1197,7 +1197,7 @@ export default function MainDebateScreen() {
   const [pendingReplyTarget, setPendingReplyTarget] = useState<{ threadRootId: string; commentId: string } | null>(null);
   const [replyMode, setReplyMode] = useState<'comment' | 'debate'>('comment');
   const [replyingTo, setReplyingTo] = useState<{ threadRootId: string; commentId: string } | null>(null);
-  const [replyingToDebate, setReplyingToDebate] = useState<{ rootCommentId: string; segmentId: string } | null>(null);
+  const [replyingToDebate, setReplyingToDebate] = useState<{ rootCommentId: string; debateId: string; segmentId: string } | null>(null);
   const [activeThreadCommentIds, setActiveThreadCommentIds] = useState<Record<string, string>>({});
   const [threadCommentHeights, setThreadCommentHeights] = useState<Record<string, number>>({});
   const [threadScrollRequests, setThreadScrollRequests] = useState<Record<string, ThreadScrollRequest>>({});
@@ -1580,10 +1580,10 @@ export default function MainDebateScreen() {
     isDebateParticipant = false,
     onDebateCardLayout?: (event: LayoutChangeEvent) => void,
     onDebateAuthorLayout?: (event: LayoutChangeEvent) => void,
+    commentDebate?: InlineCommentDebate,
   ) => {
     const referenceComment = debateReference?.comment;
     const isDebateComment = Boolean(referenceComment);
-    const commentDebate = referenceComment ? commentDebates[referenceComment.id] : undefined;
     const debateOpponentName = commentDebate && (
       comment.speaker_id === commentDebate.challenger_id
         ? commentDebate.opponent?.username || referenceComment?.speaker?.username
@@ -1824,70 +1824,74 @@ export default function MainDebateScreen() {
     connectorX: number
   ) => {
     if (!targetComment) return null;
-    const debate = commentDebates[targetComment.id];
-    if (!debate || (collapsedCommentDebates[targetComment.id] ?? true)) return null;
-    const debateComments: DebateThreadComment[] = debate.segments.map((segment) => ({
-      id: segment.id,
-      post_id: rootPost?.id ?? '',
-      speaker_id: segment.speaker_id,
-      text: segment.text,
-      file: segment.file,
-      parent_comment_id: null,
-      reply_to_comment_id: null,
-      is_debatable: false,
-      created_at: segment.created_at,
-      speaker: segment.speaker as User | undefined,
-      likes: [],
-      reposts: [],
-      round_number: segment.round_number,
-    }));
-    const lastSegment = debate.segments[debate.segments.length - 1];
-    const nextSpeakerId = !lastSegment
-      ? debate.challenger_id
-      : lastSegment.side === 'challenger'
-        ? debate.opponent_id
-        : debate.challenger_id;
-    const isDebateParticipant = Boolean(
-      currentUser?.id &&
-      (currentUser.id === debate.challenger_id ||
-        currentUser.id === debate.opponent_id)
-    );
-    const canReply = Boolean(isDebateParticipant && currentUser?.id === nextSpeakerId);
+    const debates = commentDebates[targetComment.id];
+    if (!debates?.length || (collapsedCommentDebates[targetComment.id] ?? true)) return null;
+    return debates.map((debate) => {
+      const debateComments: DebateThreadComment[] = debate.segments.map((segment) => ({
+        id: segment.id,
+        post_id: rootPost?.id ?? '',
+        speaker_id: segment.speaker_id,
+        text: segment.text,
+        file: segment.file,
+        parent_comment_id: null,
+        reply_to_comment_id: null,
+        is_debatable: false,
+        created_at: segment.created_at,
+        speaker: segment.speaker as User | undefined,
+        likes: [],
+        reposts: [],
+        round_number: segment.round_number,
+      }));
+      const lastSegment = debate.segments[debate.segments.length - 1];
+      const nextSpeakerId = !lastSegment
+        ? debate.challenger_id
+        : lastSegment.side === 'challenger'
+          ? debate.opponent_id
+          : debate.challenger_id;
+      const isDebateParticipant = Boolean(
+        currentUser?.id &&
+        (currentUser.id === debate.challenger_id ||
+          currentUser.id === debate.opponent_id)
+      );
+      const canReply = Boolean(isDebateParticipant && currentUser?.id === nextSpeakerId);
 
-    return (
-      <CommentDebateSection
-        key={debate.id}
-        targetComment={targetComment}
-        width={threadSlideWidth}
-        comments={debateComments}
-        connectorX={connectorX}
-        onPressRootComment={(commentId) => {
-          void navigateToThreadComment(threadRootId, commentId);
-        }}
-        renderComment={(debateComment, reference, isActive, onCardLayout, onAuthorLayout) =>
-          renderThreadCommentCard(
-            debateComment,
-            threadRootId,
-            isActive,
-            canReply && debateComment.id === lastSegment?.id
-              ? () => {
-                  setReplyingTo(null);
-                  setReplyingToDebate({
-                    rootCommentId: targetComment.id,
-                    segmentId: debateComment.id,
-                  });
-                  setReplyMode('comment');
-                  requestAnimationFrame(() => newCommentInputRef.current?.focus());
-                }
-              : null,
-            reference,
-            isDebateParticipant,
-            onCardLayout,
-            onAuthorLayout
-          )
-        }
-      />
-    );
+      return (
+        <CommentDebateSection
+          key={debate.id}
+          targetComment={targetComment}
+          width={threadSlideWidth}
+          comments={debateComments}
+          connectorX={connectorX}
+          onPressRootComment={(commentId) => {
+            void navigateToThreadComment(threadRootId, commentId);
+          }}
+          renderComment={(debateComment, reference, isActive, onCardLayout, onAuthorLayout) =>
+            renderThreadCommentCard(
+              debateComment,
+              threadRootId,
+              isActive,
+              canReply && debateComment.id === lastSegment?.id
+                ? () => {
+                    setReplyingTo(null);
+                    setReplyingToDebate({
+                      rootCommentId: targetComment.id,
+                      debateId: debate.id,
+                      segmentId: debateComment.id,
+                    });
+                    setReplyMode('comment');
+                    requestAnimationFrame(() => newCommentInputRef.current?.focus());
+                  }
+                : null,
+              reference,
+              isDebateParticipant,
+              onCardLayout,
+              onAuthorLayout,
+              debate
+            )
+          }
+        />
+      );
+    });
   };
 
   const pickNewCommentPhoto = async () => {
@@ -1987,10 +1991,6 @@ export default function MainDebateScreen() {
         Alert.alert('Invalid action', 'You cannot debate your own comment.');
         return;
       }
-      if (commentDebates[targetComment.id]) {
-        Alert.alert('Cannot start debate', 'This comment already has a debate.');
-        return;
-      }
     }
 
     try {
@@ -2006,7 +2006,8 @@ export default function MainDebateScreen() {
       if ((newCommentPhoto || newCommentVideo) && !mediaFilename) return;
 
       if (replyingToDebate) {
-        const commentDebate = commentDebates[replyingToDebate.rootCommentId];
+        const commentDebate = commentDebates[replyingToDebate.rootCommentId]
+          ?.find((item) => item.id === replyingToDebate.debateId);
         if (!commentDebate) {
           Alert.alert('Cannot reply', 'This debate is no longer available.');
           return;
@@ -2083,7 +2084,8 @@ export default function MainDebateScreen() {
     ? comments.find((comment) => comment.id === replyingTo.commentId)
     : null;
   const replyingToDebateSegment = replyingToDebate
-    ? commentDebates[replyingToDebate.rootCommentId]?.segments.find(
+    ? commentDebates[replyingToDebate.rootCommentId]
+      ?.find((item) => item.id === replyingToDebate.debateId)?.segments.find(
         (segment) => segment.id === replyingToDebate.segmentId
       )
     : null;

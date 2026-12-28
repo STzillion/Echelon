@@ -176,7 +176,7 @@ export const useDebate = () => {
 };
 
 export const useCommentDebates = (commentIds: string[]) => {
-  const [commentDebates, setCommentDebates] = useState<Record<string, InlineCommentDebate>>({});
+  const [commentDebates, setCommentDebates] = useState<Record<string, InlineCommentDebate[]>>({});
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<Error | null>(null);
 
@@ -195,7 +195,9 @@ export const useCommentDebates = (commentIds: string[]) => {
       const { data: debates, error: debatesError } = await supabase
         .from('Debate')
         .select('*, challenger:User!challenger_id(id,username,avatar), opponent:User!opponent_id(id,username,avatar)')
-        .in('root_comment_id', ids);
+        .in('root_comment_id', ids)
+        .order('created_at', { ascending: true })
+        .order('id', { ascending: true });
       if (debatesError) throw debatesError;
 
       const debateIds = (debates ?? []).map((item) => item.id);
@@ -217,13 +219,14 @@ export const useCommentDebates = (commentIds: string[]) => {
         segmentsByDebate.set(segment.debate_id, existing);
       });
 
-      const nextDebates: Record<string, InlineCommentDebate> = {};
+      const nextDebates: Record<string, InlineCommentDebate[]> = {};
       (debates ?? []).forEach((item) => {
         if (!item.root_comment_id) return;
-        nextDebates[item.root_comment_id] = {
+        const commentDebate: InlineCommentDebate = {
           ...(item as unknown as InlineCommentDebate),
           segments: segmentsByDebate.get(item.id) ?? [],
         };
+        (nextDebates[item.root_comment_id] ??= []).push(commentDebate);
       });
       setCommentDebates(nextDebates);
     } catch (cause) {
@@ -245,10 +248,6 @@ export const useCommentDebates = (commentIds: string[]) => {
     if (input.targetComment.speaker_id === input.challengerId) {
       throw new Error('You cannot debate your own comment.');
     }
-    if (commentDebates[input.targetComment.id]) {
-      throw new Error('This comment already has a debate.');
-    }
-
     const debateId = Crypto.randomUUID();
     const { error: debateError } = await supabase.from('Debate').insert({
       id: debateId,
@@ -259,12 +258,7 @@ export const useCommentDebates = (commentIds: string[]) => {
       challenger_text: input.text,
       status: 'open',
     });
-    if (debateError) {
-      if (debateError.code === '23505' && debateError.message.includes('Debate_root_comment_id_key')) {
-        throw new Error('This comment already has a debate.');
-      }
-      throw debateError;
-    }
+    if (debateError) throw debateError;
 
     const { data: segmentData, error: segmentError } = await supabase
       .from('DebateSegment')
@@ -307,10 +301,10 @@ export const useCommentDebates = (commentIds: string[]) => {
     };
     setCommentDebates((current) => ({
       ...current,
-      [input.targetComment.id]: created,
+      [input.targetComment.id]: [...(current[input.targetComment.id] ?? []), created],
     }));
     return created;
-  }, [commentDebates]);
+  }, []);
 
   const submitResponse = useCallback(async (input: {
     debate: InlineCommentDebate;
@@ -354,13 +348,10 @@ export const useCommentDebates = (commentIds: string[]) => {
     const segment = data as unknown as InlineDebateSegment;
     setCommentDebates((current) => ({
       ...current,
-      [input.debate.root_comment_id]: {
-        ...(current[input.debate.root_comment_id] ?? input.debate),
-        segments: [
-          ...(current[input.debate.root_comment_id]?.segments ?? input.debate.segments),
-          segment,
-        ],
-      },
+      [input.debate.root_comment_id]: (current[input.debate.root_comment_id] ?? [input.debate])
+        .map((debate) => debate.id === input.debate.id
+          ? { ...debate, segments: [...debate.segments, segment] }
+          : debate),
     }));
     return segment;
   }, []);
