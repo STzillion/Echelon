@@ -1,0 +1,76 @@
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const test = require('node:test');
+const vm = require('node:vm');
+const ts = require('typescript');
+
+function setup(debates) {
+  let visibleCount;
+  let hidden = 0;
+  const mocks = {
+    '@/components/ui/text': { Text: 'Text' },
+    '@/lib/compact-ui': { createCompactStyleSheet: (styles) => styles },
+    'react-native': { Pressable: 'Pressable', View: 'View' },
+    react: {
+      useState(initial) {
+        if (visibleCount === undefined) visibleCount = initial;
+        return [visibleCount, (update) => { visibleCount = update(visibleCount); }];
+      },
+    },
+    'react/jsx-runtime': {
+      jsx: (type, props) => ({ type, props }),
+      jsxs: (type, props) => ({ type, props }),
+    },
+  };
+  const source = fs.readFileSync(path.join(__dirname, '..', 'components', 'shared', 'comment-debate-list.tsx'), 'utf8');
+  const code = ts.transpileModule(source, {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX },
+  }).outputText;
+  const exports = {};
+  vm.runInNewContext(code, {
+    exports,
+    require(name) {
+      if (!(name in mocks)) throw new Error(`Unexpected dependency: ${name}`);
+      return mocks[name];
+    },
+  });
+  return {
+    render() {
+      const tree = exports.CommentDebateList({
+        debates,
+        renderDebate: (debate) => ({ type: 'debate', id: debate.id }),
+        onHide: () => { hidden++; },
+      });
+      const [items, showMore, hide] = tree.props.children;
+      return { ids: Array.from(items, (item) => item.id), showMore, hide };
+    },
+    hidden: () => hidden,
+  };
+}
+
+test('shows one debate initially and reveals one more per tap', () => {
+  const subject = setup([{ id: 'first' }, { id: 'second' }, { id: 'third' }]);
+  let view = subject.render();
+  assert.deepEqual(view.ids, ['first']);
+  assert.equal(view.showMore.props.accessibilityLabel, 'Show more debates');
+  assert.equal(view.hide.props.accessibilityLabel, 'Hide debates');
+
+  view.showMore.props.onPress();
+  view = subject.render();
+  assert.deepEqual(view.ids, ['first', 'second']);
+  view.showMore.props.onPress();
+  view = subject.render();
+  assert.deepEqual(view.ids, ['first', 'second', 'third']);
+  assert.equal(view.showMore, null);
+  view.hide.props.onPress();
+  assert.equal(subject.hidden(), 1);
+  assert.deepEqual(setup([{ id: 'first' }, { id: 'second' }]).render().ids, ['first']);
+});
+
+test('a single debate has a hide control but no show-more control', () => {
+  const view = setup([{ id: 'only' }]).render();
+  assert.deepEqual(view.ids, ['only']);
+  assert.equal(view.showMore, null);
+  assert.equal(view.hide.props.accessibilityLabel, 'Hide debates');
+});

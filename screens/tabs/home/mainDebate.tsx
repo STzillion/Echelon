@@ -1,4 +1,5 @@
 import { Text } from '@/components/ui/text';
+import { CommentDebateList } from '@/components/shared/comment-debate-list';
 import { CommentItem, useComments } from '@/hooks/use-comments';
 import {
   InlineCommentDebate,
@@ -1826,7 +1827,7 @@ export default function MainDebateScreen() {
     if (!targetComment) return null;
     const debates = commentDebates[targetComment.id];
     if (!debates?.length || (collapsedCommentDebates[targetComment.id] ?? true)) return null;
-    return debates.map((debate) => {
+    const renderDebate = (debate: InlineCommentDebate) => {
       const debateComments: DebateThreadComment[] = debate.segments.map((segment) => ({
         id: segment.id,
         post_id: rootPost?.id ?? '',
@@ -1891,7 +1892,16 @@ export default function MainDebateScreen() {
           }
         />
       );
-    });
+    };
+
+    return (
+      <CommentDebateList
+        key={targetComment.id}
+        debates={debates}
+        renderDebate={renderDebate}
+        onHide={() => setCollapsedCommentDebates((current) => ({ ...current, [targetComment.id]: true }))}
+      />
+    );
   };
 
   const pickNewCommentPhoto = async () => {
