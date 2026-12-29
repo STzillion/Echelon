@@ -17,6 +17,7 @@ export type CommentItem = {
   speaker?: User;
   likes?: { user_id: string; created_at?: string | null }[];
   reposts?: { user_id: string; created_at?: string | null }[];
+  has_debates?: boolean;
   debate_segments?: DebateSegmentActivity[];
 };
 
@@ -60,8 +61,7 @@ const fetchCommentPage = async (
   const lastComment = comments[comments.length - 1];
 
   return {
-    // Only top-level comments are ranked, so replies don't need debate activity.
-    comments: parentCommentId ? comments : await attachDebateSegments(comments),
+    comments: await attachDebateSegments(comments),
     nextCursor: lastComment ? { created_at: lastComment.created_at, id: lastComment.id } : cursor,
     hasMore,
   };
@@ -264,8 +264,7 @@ export const useComments = (postId?: string) => {
     }
 
     if (nextCommentId) throw new Error('A cycle was found in the comment reply chain.');
-    const orderedPath = path.reverse();
-    if (orderedPath.length) [orderedPath[0]] = await attachDebateSegments([orderedPath[0]]);
+    const orderedPath = await attachDebateSegments(path.reverse());
     orderedPath.forEach((comment) => addComment(comment, false));
     return orderedPath;
   }, [addComment, postId]);

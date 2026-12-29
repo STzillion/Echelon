@@ -64,6 +64,7 @@ function setup() {
         }];
       },
       useCallback(callback) { return callback; },
+      useRef(initial) { return { current: initial }; },
     },
   };
   vm.runInNewContext(code, {
@@ -78,7 +79,7 @@ function setup() {
     tables,
     render() {
       stateIndex = 0;
-      return exports.useCommentDebates(['comment']);
+      return exports.useCommentDebates();
     },
   };
 }
@@ -88,14 +89,15 @@ test('multiple debates on one comment persist separately and responses target th
   const targetComment = { id: 'comment', post_id: 'post', speaker_id: 'author', speaker: { id: 'author', username: 'author' } };
   const input = { postId: 'post', targetComment, challengerId: 'challenger', text: 'challenge', mediaFilename: null };
   const first = await subject.render().create(input);
+  // Not opened yet, so loading must fetch every debate rather than trust a partial cache.
+  assert.equal(subject.render().commentDebates.comment, undefined);
   const second = await subject.render().create({ ...input, challengerId: 'other' });
 
   assert.notEqual(first.id, second.id);
-  assert.equal(subject.render().commentDebates.comment.length, 2);
   assert.equal(subject.tables.Debate.length, 2);
   assert.equal(subject.tables.Comment[0].is_debatable, true);
 
-  await subject.render().load();
+  await subject.render().load('comment');
   let debates = subject.render().commentDebates.comment;
   assert.deepEqual(Array.from(debates, (debate) => debate.id), [first.id, second.id]);
   assert.deepEqual(Array.from(debates, (debate) => debate.segments.length), [1, 1]);
@@ -108,8 +110,12 @@ test('multiple debates on one comment persist separately and responses target th
   assert.equal(subject.tables.DebateSegment[2].debate_id, second.id);
   assert.equal(subject.tables.DebateSegment[2].round_number, 3);
 
-  await subject.render().load();
+  // Opening again uses the cache; refreshing picks up changes made elsewhere.
+  subject.tables.DebateSegment.push({ ...subject.tables.DebateSegment[0], id: 'remote', round_number: 3 });
+  await subject.render().load('comment');
   assert.deepEqual(Array.from(subject.render().commentDebates.comment, (debate) => debate.segments.length), [1, 2]);
+  await subject.render().refresh();
+  assert.deepEqual(Array.from(subject.render().commentDebates.comment, (debate) => debate.segments.length), [2, 2]);
 });
 
 test('a comment author still cannot start a debate against their own comment', async () => {

@@ -31,13 +31,15 @@ test('attaches segments from every debate on a comment', async () => {
   const [a, b] = await load(tables)([{ id: 'a' }, { id: 'b' }]);
 
   assert.deepEqual(Array.from(a.debate_segments, (segment) => segment.created_at), ['1', '2']);
+  assert.equal(a.has_debates, true);
+  assert.equal(b.has_debates, false);
   assert.equal(b.debate_segments.length, 0);
 });
 
 test('keeps comments loadable when debate activity fails', async () => {
   const comments = [{ id: 'a' }];
 
-  for (const table of ['Debate', 'DebateSegment']) {
-    assert.equal(await load(tables, { [table]: new Error('offline') })(comments), comments);
-  }
+  assert.equal(await load(tables, { Debate: new Error('offline') })(comments), comments);
+  const [a] = await load(tables, { DebateSegment: new Error('offline') })(comments);
+  assert.equal(a.has_debates, true);
 });

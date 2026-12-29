@@ -1,6 +1,6 @@
 import { supabase } from '@/lib/supabase';
 import * as Crypto from 'expo-crypto';
-import { useCallback, useState } from 'react';
+import { useCallback, useRef, useState } from 'react';
 
 export type DebateUser = {
   id: string;
@@ -175,27 +175,16 @@ export const useDebate = () => {
   };
 };
 
-export const useCommentDebates = (commentIds: string[]) => {
+export const useCommentDebates = () => {
   const [commentDebates, setCommentDebates] = useState<Record<string, InlineCommentDebate[]>>({});
-  const [isLoading, setIsLoading] = useState(false);
-  const [error, setError] = useState<Error | null>(null);
+  const pendingLoads = useRef(new Map<string, Promise<boolean>>());
 
-  const commentIdsKey = commentIds.join(',');
-
-  const load = useCallback(async () => {
-    const ids = commentIdsKey ? commentIdsKey.split(',') : [];
-    if (!ids.length) {
-      setCommentDebates({});
-      return;
-    }
-
-    setIsLoading(true);
-    setError(null);
+  const fetchDebates = useCallback(async (commentIds: string[]) => {
     try {
       const { data: debates, error: debatesError } = await supabase
         .from('Debate')
         .select('*, challenger:User!challenger_id(id,username,avatar), opponent:User!opponent_id(id,username,avatar)')
-        .in('root_comment_id', ids)
+        .in('root_comment_id', commentIds)
         .order('created_at', { ascending: true })
         .order('id', { ascending: true });
       if (debatesError) throw debatesError;
@@ -219,24 +208,40 @@ export const useCommentDebates = (commentIds: string[]) => {
         segmentsByDebate.set(segment.debate_id, existing);
       });
 
-      const nextDebates: Record<string, InlineCommentDebate[]> = {};
+      const nextDebates: Record<string, InlineCommentDebate[]> = Object.fromEntries(
+        commentIds.map((id) => [id, []])
+      );
       (debates ?? []).forEach((item) => {
         if (!item.root_comment_id) return;
-        const commentDebate: InlineCommentDebate = {
+        nextDebates[item.root_comment_id].push({
           ...(item as unknown as InlineCommentDebate),
           segments: segmentsByDebate.get(item.id) ?? [],
-        };
-        (nextDebates[item.root_comment_id] ??= []).push(commentDebate);
+        });
       });
-      setCommentDebates(nextDebates);
+      setCommentDebates((current) => ({ ...current, ...nextDebates }));
+      return true;
     } catch (cause) {
-      const loadError = cause instanceof Error ? cause : new Error(String(cause));
-      setError(loadError);
-      console.error('Error loading comment debates:', loadError);
-    } finally {
-      setIsLoading(false);
+      console.error('Error loading comment debates:', cause);
+      return false;
     }
-  }, [commentIdsKey]);
+  }, []);
+
+  // Loads a comment's debates the first time they are opened.
+  const load = useCallback((commentId: string) => {
+    if (commentDebates[commentId]) return Promise.resolve(true);
+    let pending = pendingLoads.current.get(commentId);
+    if (!pending) {
+      pending = fetchDebates([commentId]).finally(() => pendingLoads.current.delete(commentId));
+      pendingLoads.current.set(commentId, pending);
+    }
+    return pending;
+  }, [commentDebates, fetchDebates]);
+
+  // Reloads only the debates that have already been opened.
+  const refresh = useCallback(async () => {
+    const openedIds = Object.keys(commentDebates);
+    if (openedIds.length) await fetchDebates(openedIds);
+  }, [commentDebates, fetchDebates]);
 
   const create = useCallback(async (input: {
     postId: string;
@@ -299,10 +304,10 @@ export const useCommentDebates = (commentIds: string[]) => {
       opponent: input.targetComment.speaker ?? null,
       segments: [segment],
     };
-    setCommentDebates((current) => ({
-      ...current,
-      [input.targetComment.id]: [...(current[input.targetComment.id] ?? []), created],
-    }));
+    // If this comment's debates aren't loaded yet, opening them will fetch all of them.
+    setCommentDebates((current) => current[input.targetComment.id]
+      ? { ...current, [input.targetComment.id]: [...current[input.targetComment.id], created] }
+      : current);
     return created;
   }, []);
 
@@ -358,9 +363,8 @@ export const useCommentDebates = (commentIds: string[]) => {
 
   return {
     commentDebates,
-    isLoading,
-    error,
     load,
+    refresh,
     create,
     submitResponse,
   };

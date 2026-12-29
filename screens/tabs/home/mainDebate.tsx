@@ -573,9 +573,10 @@ export default function MainDebateScreen() {
   const {
     commentDebates,
     load: loadCommentDebates,
+    refresh: refreshCommentDebates,
     create: createInlineCommentDebate,
     submitResponse: submitInlineCommentDebateResponse,
-  } = useCommentDebates(comments?.map((comment) => comment.id) ?? []);
+  } = useCommentDebates();
   const {
     debate,
     targetComment: debateTargetComment,
@@ -583,10 +584,6 @@ export default function MainDebateScreen() {
     load: loadDebate,
     submitSegment,
   } = useDebate();
-
-  useEffect(() => {
-    void Promise.resolve().then(() => loadCommentDebates());
-  }, [loadCommentDebates]);
 
   // Votes state
   const [opVotes, setOpVotes] = useState(31);
@@ -802,6 +799,7 @@ export default function MainDebateScreen() {
     try {
       await loadDebateData(false);
       await refetchComments();
+      await refreshCommentDebates();
     } finally {
       setRefreshing(false);
     }
@@ -1195,11 +1193,16 @@ export default function MainDebateScreen() {
     }
   };
 
+  const openCommentDebates = async (commentId: string) => {
+    if (await loadCommentDebates(commentId)) return;
+    setCollapsedCommentDebates((current) => ({ ...current, [commentId]: true }));
+    Alert.alert('Error', 'The debates could not be loaded. Please try again.');
+  };
+
   const handleCommentDebatePress = (commentId: string) => {
-    setCollapsedCommentDebates((current) => ({
-      ...current,
-      [commentId]: !(current[commentId] ?? true),
-    }));
+    const isOpening = collapsedCommentDebates[commentId] ?? true;
+    setCollapsedCommentDebates((current) => ({ ...current, [commentId]: !isOpening }));
+    if (isOpening) void openCommentDebates(commentId);
   };
 
   const [newCommentText, setNewCommentText] = useState('');
@@ -1805,7 +1808,7 @@ export default function MainDebateScreen() {
                       <MessageCircle size={scaleMainDebateUiSize(19)} color="#b0b0b0" />
                       <Text style={[styles.postActionText, styles.regularCommentActionText]} numberOfLines={1}>Reply</Text>
                     </Pressable>
-                    {commentDebates[comment.id] ? (
+                    {comment.has_debates || commentDebates[comment.id]?.length ? (
                       <>
                         <View style={styles.regularCommentActionSpacer} />
                         <Pressable
@@ -1837,9 +1840,10 @@ export default function MainDebateScreen() {
     threadRootId: string,
     connectorX: number
   ) => {
-    if (!targetComment) return null;
+    if (!targetComment || (collapsedCommentDebates[targetComment.id] ?? true)) return null;
     const debates = commentDebates[targetComment.id];
-    if (!debates?.length || (collapsedCommentDebates[targetComment.id] ?? true)) return null;
+    if (!debates) return <ActivityIndicator color="#22d3ee" />;
+    if (!debates.length) return null;
     const renderDebate = (debate: InlineCommentDebate, connectToNext: boolean) => {
       const debateComments: DebateThreadComment[] = debate.segments.map((segment) => ({
         id: segment.id,
@@ -1967,7 +1971,7 @@ export default function MainDebateScreen() {
         text: newCommentText.trim(),
         mediaFilename,
       });
-      updateComment(targetComment.id, (comment) => ({ ...comment, is_debatable: true }));
+      updateComment(targetComment.id, (comment) => ({ ...comment, is_debatable: true, has_debates: true }));
     } catch (error) {
       console.error('Error creating comment-rooted debate:', error);
       Alert.alert(
@@ -1978,6 +1982,7 @@ export default function MainDebateScreen() {
     }
 
     setCollapsedCommentDebates((current) => ({ ...current, [targetComment.id]: false }));
+    void openCommentDebates(targetComment.id);
     setNewCommentText('');
     setNewCommentPhoto('');
     setNewCommentVideo('');
