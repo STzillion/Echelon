@@ -1,5 +1,5 @@
 import { Text } from '@/components/ui/text';
-import { CommentDebateList } from '@/components/shared/comment-debate-list';
+import { collapseDebatesForComments, CommentDebateList } from '@/components/shared/comment-debate-list';
 import { CommentItem, useComments } from '@/hooks/use-comments';
 import {
   InlineCommentDebate,
@@ -847,6 +847,10 @@ export default function MainDebateScreen() {
     Haptics.selectionAsync();
   };
 
+  const collapseThreadDebates = (threadComments: CommentItem[]) => {
+    setCollapsedCommentDebates((current) => collapseDebatesForComments(current, threadComments));
+  };
+
   const stepThreadSlide = (threadRootId: string, direction: -1 | 1, slideCount: number) => {
     const threadComments = getThreadComments(threadRootId);
     const activeId = activeThreadCommentIds[threadRootId];
@@ -854,6 +858,7 @@ export default function MainDebateScreen() {
     const currentIndex = activeId ? activeIndex : 0;
     const nextIndex = Math.max(0, Math.min(currentIndex + direction, slideCount - 1));
     if (nextIndex === currentIndex) return;
+    collapseThreadDebates(threadComments);
     handleThreadCarouselPageChange(threadRootId, threadComments, nextIndex);
     requestThreadScroll(threadRootId, nextIndex);
     Haptics.selectionAsync();
@@ -2610,6 +2615,7 @@ export default function MainDebateScreen() {
                             slideCount={threadComments.length}
                             request={threadScrollRequests[comment.id]}
                             onUserScrollBegin={() => {
+                              collapseThreadDebates(threadComments);
                               pendingCommentHighlight.current = null;
                               setFeedCommentFocus(null);
                             }}

@@ -4,6 +4,20 @@ import { createCompactStyleSheet } from '@/lib/compact-ui';
 import React, { useState, type ReactNode } from 'react';
 import { Pressable, View } from 'react-native';
 
+export function collapseDebatesForComments(
+  current: Record<string, boolean>,
+  comments: readonly { id: string }[]
+) {
+  let next = current;
+  comments.forEach((comment) => {
+    if (current[comment.id] === false) {
+      if (next === current) next = { ...current };
+      next[comment.id] = true;
+    }
+  });
+  return next;
+}
+
 export function CommentDebateList({
   debates,
   renderDebate,

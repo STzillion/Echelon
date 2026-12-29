@@ -36,6 +36,7 @@ function setup(debates) {
     },
   });
   return {
+    collapseDebatesForComments: exports.collapseDebatesForComments,
     render() {
       const tree = exports.CommentDebateList({
         debates,
@@ -81,4 +82,20 @@ test('a single debate has a hide control but no show-more control', () => {
   assert.deepEqual(view.ids, ['only']);
   assert.equal(view.showMore, null);
   assert.equal(view.hide.props.accessibilityLabel, 'Hide debates');
+});
+
+test('collapsing a swiped thread leaves other threads unchanged', () => {
+  const { collapseDebatesForComments } = setup([]);
+  const before = { root: false, reply: false, other: false, closed: true };
+  const after = collapseDebatesForComments(before, [
+    { id: 'root' }, { id: 'reply' }, { id: 'closed' }, { id: 'no-debate' },
+  ]);
+  assert.notEqual(after, before);
+  assert.equal(after.root, true);
+  assert.equal(after.reply, true);
+  assert.equal(after.closed, true);
+  assert.equal(after.other, false);
+  assert.equal(after['no-debate'], undefined);
+  assert.equal(before.root, false);
+  assert.equal(collapseDebatesForComments(after, [{ id: 'root' }]), after);
 });
