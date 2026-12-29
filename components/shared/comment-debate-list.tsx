@@ -21,26 +21,36 @@ export function collapseDebatesForComments(
 export function CommentDebateList({
   debates,
   renderDebate,
+  onShowMore,
   onHide,
 }: {
   debates: InlineCommentDebate[];
   renderDebate: (debate: InlineCommentDebate, connectToNext: boolean) => ReactNode;
+  onShowMore: (debate: InlineCommentDebate) => Promise<boolean>;
   onHide: () => void;
 }) {
   const [visibleCount, setVisibleCount] = useState(1);
+  const [isLoadingMore, setIsLoadingMore] = useState(false);
   const visibleDebates = debates.slice(0, visibleCount);
+
+  const showMore = async () => {
+    setIsLoadingMore(true);
+    if (await onShowMore(debates[visibleCount])) setVisibleCount((count) => count + 1);
+    setIsLoadingMore(false);
+  };
 
   return (
     <View>
       {visibleDebates.map((debate, index) => renderDebate(debate, index < visibleDebates.length - 1))}
       {visibleCount < debates.length ? (
         <Pressable
-          onPress={() => setVisibleCount((count) => count + 1)}
+          onPress={() => void showMore()}
+          disabled={isLoadingMore}
           style={styles.action}
           accessibilityRole="button"
           accessibilityLabel="Show more debates"
         >
-          <Text style={styles.actionText}>Show more debates</Text>
+          <Text style={styles.actionText}>{isLoadingMore ? 'Loading…' : 'Show more debates'}</Text>
         </Pressable>
       ) : null}
       <Pressable

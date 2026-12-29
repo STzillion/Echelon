@@ -4,7 +4,7 @@ import { FeedVideo, useFeedVideoVisibility } from '@/components/shared/feed-vide
 import { Text } from '@/components/ui/text';
 import type { ActivitySignal } from '@/lib/activity-ranking';
 import { ActivityWeight, getActivityScore, isRecentAuthorContent } from '@/lib/activity-ranking';
-import { attachDebateSegments } from '@/lib/comment-debate-activity';
+import { COMMENT_DEBATE_SELECT, withDebateActivity } from '@/lib/comment-debate-activity';
 import { createCompactStyleSheet } from '@/lib/compact-ui';
 import { fetchHomeFeedPage, fetchRecentOwnPosts, type PostCursor } from '@/lib/post-cache';
 import { supabase } from '@/lib/supabase';
@@ -332,7 +332,7 @@ const RemoveRepost = async (orig: Post) => {
       supabase
         .from('Comment')
         .select(
-          'id, post_id, speaker_id, text, file, created_at, parent_comment_id, reply_to_comment_id, speaker:User!speaker_id(id, username, avatar), likes:Like(user_id,created_at), reposts:Repost(user_id,created_at)'
+          `id, post_id, speaker_id, text, file, created_at, parent_comment_id, reply_to_comment_id, speaker:User!speaker_id(id, username, avatar), likes:Like(user_id,created_at), reposts:Repost(user_id,created_at), ${COMMENT_DEBATE_SELECT}`
         )
         .in('post_id', threadPostIds),
       supabase.from('Post').select('id, text, user:User!user_id(id, username)').in('id', threadPostIds),
@@ -342,14 +342,9 @@ const RemoveRepost = async (orig: Post) => {
       return;
     }
 
-    const rankedSources = await attachDebateSegments(
-      (commentsResult.data ?? []).filter((comment) => sourceCommentIds.includes(comment.id))
-    );
-    const rankedSourcesById = new Map(rankedSources.map((comment) => [comment.id, comment]));
-
     if (isCurrent()) {
       setCommentContext({
-        comments: (commentsResult.data ?? []).map((comment) => rankedSourcesById.get(comment.id) ?? comment),
+        comments: (commentsResult.data ?? []).map((comment) => withDebateActivity(comment)),
         posts: Object.fromEntries((postsResult.data ?? []).map((post: any) => [post.id, post])),
       });
     }

@@ -5,8 +5,9 @@ const test = require('node:test');
 const vm = require('node:vm');
 const ts = require('typescript');
 
-function setup(debates) {
-  let visibleCount;
+function setup(debates, onShowMore = async () => true) {
+  const state = [];
+  let stateIndex = 0;
   let hidden = 0;
   const mocks = {
     '@/components/ui/text': { Text: 'Text' },
@@ -14,8 +15,11 @@ function setup(debates) {
     'react-native': { Pressable: 'Pressable', View: 'View' },
     react: {
       useState(initial) {
-        if (visibleCount === undefined) visibleCount = initial;
-        return [visibleCount, (update) => { visibleCount = update(visibleCount); }];
+        const index = stateIndex++;
+        if (!(index in state)) state[index] = initial;
+        return [state[index], (value) => {
+          state[index] = typeof value === 'function' ? value(state[index]) : value;
+        }];
       },
     },
     'react/jsx-runtime': {
@@ -38,9 +42,11 @@ function setup(debates) {
   return {
     collapseDebatesForComments: exports.collapseDebatesForComments,
     render() {
+      stateIndex = 0;
       const tree = exports.CommentDebateList({
         debates,
         renderDebate: (debate, connectToNext) => ({ type: 'debate', id: debate.id, connectToNext }),
+        onShowMore,
         onHide: () => { hidden++; },
       });
       const [items, showMore, hide] = tree.props.children;
@@ -55,7 +61,9 @@ function setup(debates) {
   };
 }
 
-test('shows one debate initially and reveals one more per tap', () => {
+const settle = () => new Promise((resolve) => setImmediate(resolve));
+
+test('shows one debate initially and reveals one more per tap', async () => {
   const subject = setup([{ id: 'first' }, { id: 'second' }, { id: 'third' }]);
   let view = subject.render();
   assert.deepEqual(view.ids, ['first']);
@@ -64,10 +72,12 @@ test('shows one debate initially and reveals one more per tap', () => {
   assert.equal(view.hide.props.accessibilityLabel, 'Hide debates');
 
   view.showMore.props.onPress();
+  await settle();
   view = subject.render();
   assert.deepEqual(view.ids, ['first', 'second']);
   assert.deepEqual(view.connectors, [true, false]);
   view.showMore.props.onPress();
+  await settle();
   view = subject.render();
   assert.deepEqual(view.ids, ['first', 'second', 'third']);
   assert.deepEqual(view.connectors, [true, true, false]);
@@ -75,6 +85,15 @@ test('shows one debate initially and reveals one more per tap', () => {
   view.hide.props.onPress();
   assert.equal(subject.hidden(), 1);
   assert.deepEqual(setup([{ id: 'first' }, { id: 'second' }]).render().ids, ['first']);
+});
+
+test('a debate that fails to load stays hidden and can be retried', async () => {
+  const subject = setup([{ id: 'first' }, { id: 'second' }], async () => false);
+  subject.render().showMore.props.onPress();
+  await settle();
+  const view = subject.render();
+  assert.deepEqual(view.ids, ['first']);
+  assert.equal(view.showMore.props.disabled, false);
 });
 
 test('a single debate has a hide control but no show-more control', () => {

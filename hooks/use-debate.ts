@@ -49,6 +49,7 @@ export type InlineDebateSegment = DebateSegment & {
 export type InlineCommentDebate = DebateRecord & {
   root_comment_id: string;
   segments: InlineDebateSegment[];
+  segmentsLoaded: boolean;
 };
 
 export type DebateTargetComment = {
@@ -179,7 +180,19 @@ export const useCommentDebates = () => {
   const [commentDebates, setCommentDebates] = useState<Record<string, InlineCommentDebate[]>>({});
   const pendingLoads = useRef(new Map<string, Promise<boolean>>());
 
-  const fetchDebates = useCallback(async (commentIds: string[]) => {
+  const fetchSegments = useCallback(async (debateIds: string[]) => {
+    if (!debateIds.length) return [];
+    const { data, error: segmentsError } = await supabase
+      .from('DebateSegment')
+      .select('*, speaker:User!speaker_id(id,username,avatar)')
+      .in('debate_id', debateIds)
+      .order('round_number', { ascending: true });
+    if (segmentsError) throw segmentsError;
+    return (data ?? []) as unknown as InlineDebateSegment[];
+  }, []);
+
+  // Segments are only fetched for each comment's first debate, plus any already revealed.
+  const fetchDebates = useCallback(async (commentIds: string[], revealedIds = new Set<string>()) => {
     try {
       const { data: debates, error: debatesError } = await supabase
         .from('Debate')
@@ -189,20 +202,16 @@ export const useCommentDebates = () => {
         .order('id', { ascending: true });
       if (debatesError) throw debatesError;
 
-      const debateIds = (debates ?? []).map((item) => item.id);
-      let segments: InlineDebateSegment[] = [];
-      if (debateIds.length) {
-        const { data, error: segmentsError } = await supabase
-          .from('DebateSegment')
-          .select('*, speaker:User!speaker_id(id,username,avatar)')
-          .in('debate_id', debateIds)
-          .order('round_number', { ascending: true });
-        if (segmentsError) throw segmentsError;
-        segments = (data ?? []) as unknown as InlineDebateSegment[];
-      }
+      const firstCommentIds = new Set<string>();
+      const segmentIds = new Set<string>();
+      (debates ?? []).forEach((item) => {
+        if (!item.root_comment_id) return;
+        if (!firstCommentIds.has(item.root_comment_id) || revealedIds.has(item.id)) segmentIds.add(item.id);
+        firstCommentIds.add(item.root_comment_id);
+      });
 
       const segmentsByDebate = new Map<string, InlineDebateSegment[]>();
-      segments.forEach((segment) => {
+      (await fetchSegments([...segmentIds])).forEach((segment) => {
         const existing = segmentsByDebate.get(segment.debate_id) ?? [];
         existing.push(segment);
         segmentsByDebate.set(segment.debate_id, existing);
@@ -216,6 +225,7 @@ export const useCommentDebates = () => {
         nextDebates[item.root_comment_id].push({
           ...(item as unknown as InlineCommentDebate),
           segments: segmentsByDebate.get(item.id) ?? [],
+          segmentsLoaded: segmentIds.has(item.id),
         });
       });
       setCommentDebates((current) => ({ ...current, ...nextDebates }));
@@ -224,7 +234,24 @@ export const useCommentDebates = () => {
       console.error('Error loading comment debates:', cause);
       return false;
     }
-  }, []);
+  }, [fetchSegments]);
+
+  const loadSegments = useCallback(async (commentId: string, debateId: string) => {
+    if (commentDebates[commentId]?.find((debate) => debate.id === debateId)?.segmentsLoaded) return true;
+    try {
+      const segments = await fetchSegments([debateId]);
+      setCommentDebates((current) => ({
+        ...current,
+        [commentId]: (current[commentId] ?? []).map((debate) => debate.id === debateId
+          ? { ...debate, segments, segmentsLoaded: true }
+          : debate),
+      }));
+      return true;
+    } catch (cause) {
+      console.error('Error loading debate segments:', cause);
+      return false;
+    }
+  }, [commentDebates, fetchSegments]);
 
   // Loads a comment's debates the first time they are opened.
   const load = useCallback((commentId: string) => {
@@ -240,7 +267,11 @@ export const useCommentDebates = () => {
   // Reloads only the debates that have already been opened.
   const refresh = useCallback(async () => {
     const openedIds = Object.keys(commentDebates);
-    if (openedIds.length) await fetchDebates(openedIds);
+    if (!openedIds.length) return;
+    const revealedIds = Object.values(commentDebates).flat()
+      .filter((debate) => debate.segmentsLoaded)
+      .map((debate) => debate.id);
+    await fetchDebates(openedIds, new Set(revealedIds));
   }, [commentDebates, fetchDebates]);
 
   const create = useCallback(async (input: {
@@ -303,6 +334,7 @@ export const useCommentDebates = () => {
       challenger: segment.speaker,
       opponent: input.targetComment.speaker ?? null,
       segments: [segment],
+      segmentsLoaded: true,
     };
     // If this comment's debates aren't loaded yet, opening them will fetch all of them.
     setCommentDebates((current) => current[input.targetComment.id]
@@ -364,6 +396,7 @@ export const useCommentDebates = () => {
   return {
     commentDebates,
     load,
+    loadSegments,
     refresh,
     create,
     submitResponse,

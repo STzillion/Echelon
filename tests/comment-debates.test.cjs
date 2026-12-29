@@ -100,6 +100,12 @@ test('multiple debates on one comment persist separately and responses target th
   await subject.render().load('comment');
   let debates = subject.render().commentDebates.comment;
   assert.deepEqual(Array.from(debates, (debate) => debate.id), [first.id, second.id]);
+  // Only the first debate's content is downloaded until another is revealed.
+  assert.deepEqual(Array.from(debates, (debate) => debate.segments.length), [1, 0]);
+  await subject.render().refresh();
+  assert.deepEqual(Array.from(subject.render().commentDebates.comment, (debate) => debate.segments.length), [1, 0]);
+  assert.equal(await subject.render().loadSegments('comment', second.id), true);
+  debates = subject.render().commentDebates.comment;
   assert.deepEqual(Array.from(debates, (debate) => debate.segments.length), [1, 1]);
 
   await subject.render().submitResponse({

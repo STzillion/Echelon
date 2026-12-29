@@ -7,6 +7,7 @@ import {
   useDebate,
 } from '@/hooks/use-debate';
 import { ActivityWeight, getActivityScore, isRecentAuthorContent } from '@/lib/activity-ranking';
+import { findOffscreenThreads, groupCommentsByThread } from '@/lib/comment-threads';
 import { createCompactStyleSheet } from '@/lib/compact-ui';
 import { supabase } from '@/lib/supabase';
 import { useAuth } from '@/providers/AuthProvider';
@@ -102,9 +103,12 @@ function timeAgo(dateString: string) {
   return `${Math.floor(diffDay / 7)}w`;
 }
 
+// Remembered so a remounted thread keeps its height instead of resizing as images reload.
+const mediaAspectRatios = new Map<string, number>();
+
 function RoundedMediaImage({ uri, maxHeight }: { uri: string; maxHeight: number }) {
   const [containerWidth, setContainerWidth] = useState(0);
-  const [aspectRatio, setAspectRatio] = useState<number | null>(null);
+  const [aspectRatio, setAspectRatio] = useState<number | null>(() => mediaAspectRatios.get(uri) ?? null);
   const responsiveMaxHeight = Platform.OS === 'web' && containerWidth > 0
     ? Math.max(maxHeight, Math.min(420, containerWidth * 0.75))
     : maxHeight;
@@ -131,6 +135,7 @@ function RoundedMediaImage({ uri, maxHeight }: { uri: string; maxHeight: number 
         onLoad={({ nativeEvent }) => {
           const source = nativeEvent?.source;
           if (source?.width > 0 && source?.height > 0) {
+            mediaAspectRatios.set(uri, source.width / source.height);
             setAspectRatio(source.width / source.height);
           }
         }}
@@ -526,6 +531,7 @@ export default function MainDebateScreen() {
     updateComment,
     refetch: refetchComments,
   } = useComments(rootPost?.id);
+  const threadsById = React.useMemo(() => groupCommentsByThread(comments ?? []), [comments]);
   const rankedTopLevelComments = React.useMemo(() => {
     const allComments = comments ?? [];
     const topLevelComments = allComments.filter((comment) => !comment.parent_comment_id);
@@ -538,7 +544,8 @@ export default function MainDebateScreen() {
       .sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at))[0];
 
     const getCommentActivityScore = (comment: CommentItem) => {
-      const replies = allComments.filter((item) => item.parent_comment_id === comment.id);
+      const replies = (threadsById.get(comment.id) ?? [])
+        .filter((item) => item.parent_comment_id === comment.id);
       const signals = [
         ...(comment.likes ?? []).map((like) => ({
           created_at: like.created_at,
@@ -569,10 +576,11 @@ export default function MainDebateScreen() {
       if (activityDifference !== 0) return activityDifference;
       return Date.parse(b.created_at) - Date.parse(a.created_at);
     });
-  }, [comments, currentUser?.id]);
+  }, [comments, threadsById, currentUser?.id]);
   const {
     commentDebates,
     load: loadCommentDebates,
+    loadSegments: loadDebateSegments,
     refresh: refreshCommentDebates,
     create: createInlineCommentDebate,
     submitResponse: submitInlineCommentDebateResponse,
@@ -1224,7 +1232,9 @@ export default function MainDebateScreen() {
   const pendingFeedCommentId = useRef<string | null>(null);
   const lastThreadSlideIndices = useRef<Record<string, number>>({});
   const commentsContainerOffset = useRef<number | null>(null);
-  const commentThreadOffsets = useRef<Record<string, { y: number }>>({});
+  const commentThreadOffsets = useRef<Record<string, { y: number; height: number }>>({});
+  // Off-screen threads are swapped for blank space of the same height.
+  const [offscreenThreadHeights, setOffscreenThreadHeights] = useState<Record<string, number>>({});
   const commentThreadRefs = useRef<Record<string, ComponentRef<typeof View> | null>>({});
   const pendingVerticalThreadScroll = useRef<string | null>(null);
   const pendingHiddenDebateScroll = useRef<string | null>(null);
@@ -1258,6 +1268,19 @@ export default function MainDebateScreen() {
     );
     const targetY = Math.max(0, threadTop - 12);
     return Math.min(targetY, maxScrollY);
+  }, []);
+
+  const updateOffscreenThreads = useCallback((scrollY: number) => {
+    const viewportHeight = mainScrollViewportHeight.current;
+    const commentsTop = commentsContainerOffset.current;
+    if (!viewportHeight || commentsTop === null) return;
+    const next = findOffscreenThreads(commentThreadOffsets.current, commentsTop, scrollY, viewportHeight);
+    setOffscreenThreadHeights((current) => {
+      const ids = Object.keys(next);
+      const isUnchanged = ids.length === Object.keys(current).length &&
+        ids.every((id) => current[id] === next[id]);
+      return isUnchanged ? current : next;
+    });
   }, []);
 
   const highlightFeedComment = useCallback((commentId: string, threadRootId: string) => {
@@ -1333,6 +1356,7 @@ export default function MainDebateScreen() {
           Math.abs(pendingVerticalThreadScrollY.current - targetY) < 1
         ) return;
         pendingVerticalThreadScrollY.current = targetY;
+        updateOffscreenThreads(targetY);
         mainScrollRef.current.scrollTo({ y: targetY, animated: Platform.OS === 'web' });
 
         if (Platform.OS !== 'web' && !nativeThreadScrollRetryScheduled.current) {
@@ -1378,7 +1402,7 @@ export default function MainDebateScreen() {
         }
       );
     });
-  }, [finishCommentThreadScroll, getCommentThreadScrollTarget]);
+  }, [finishCommentThreadScroll, getCommentThreadScrollTarget, updateOffscreenThreads]);
 
   const focusCommentOnScroll = useCallback((targetCommentId: string, threadRootId: string) => {
     setFeedCommentFocus(null);
@@ -1402,22 +1426,10 @@ export default function MainDebateScreen() {
     if (nativeThreadScrollRetryTimer.current) clearTimeout(nativeThreadScrollRetryTimer.current);
   }, []);
 
-  const getThreadComments = useCallback((threadRootId: string) => {
-    const threadIds = new Set([threadRootId]);
-    let foundDescendant = true;
-
-    while (foundDescendant) {
-      foundDescendant = false;
-      (comments ?? []).forEach((comment) => {
-        if (comment.parent_comment_id && threadIds.has(comment.parent_comment_id) && !threadIds.has(comment.id)) {
-          threadIds.add(comment.id);
-          foundDescendant = true;
-        }
-      });
-    }
-
-    return (comments ?? []).filter((comment) => threadIds.has(comment.id));
-  }, [comments]);
+  const getThreadComments = useCallback(
+    (threadRootId: string) => threadsById.get(threadRootId) ?? [],
+    [threadsById]
+  );
 
   const requestThreadScroll = useCallback((threadRootId: string, index: number) => {
     const threadComments = getThreadComments(threadRootId);
@@ -1917,6 +1929,11 @@ export default function MainDebateScreen() {
         key={targetComment.id}
         debates={debates}
         renderDebate={renderDebate}
+        onShowMore={async (nextDebate) => {
+          const loaded = await loadDebateSegments(targetComment.id, nextDebate.id);
+          if (!loaded) Alert.alert('Error', 'The debate could not be loaded. Please try again.');
+          return loaded;
+        }}
         onHide={() => {
           pendingHiddenDebateScroll.current = threadRootId;
           setCollapsedCommentDebates((current) => ({ ...current, [targetComment.id]: true }));
@@ -2253,8 +2270,11 @@ export default function MainDebateScreen() {
               onScroll={(event) => {
                 acknowledgeCommentThreadScroll(event);
                 handleMainScroll(event);
+                updateOffscreenThreads(event.nativeEvent.contentOffset.y);
               }}
-              scrollEventThrottle={250}
+              onScrollEndDrag={(event) => updateOffscreenThreads(event.nativeEvent.contentOffset.y)}
+              onMomentumScrollEnd={(event) => updateOffscreenThreads(event.nativeEvent.contentOffset.y)}
+              scrollEventThrottle={100}
               onLayout={(event) => {
                 mainScrollViewportHeight.current = event.nativeEvent.layout.height;
                 const pendingThreadRootId = pendingVerticalThreadScroll.current;
@@ -2267,7 +2287,10 @@ export default function MainDebateScreen() {
                 if (hiddenDebateThreadId) {
                   pendingHiddenDebateScroll.current = null;
                   const targetY = getCommentThreadScrollTarget(hiddenDebateThreadId);
-                  if (targetY !== null) mainScrollRef.current?.scrollTo({ y: targetY, animated: true });
+                  if (targetY !== null) {
+                    updateOffscreenThreads(targetY);
+                    mainScrollRef.current?.scrollTo({ y: targetY, animated: true });
+                  }
                 }
                 const pendingThreadRootId = pendingVerticalThreadScroll.current;
                 if (pendingThreadRootId) scrollToCommentThread(pendingThreadRootId);
@@ -2604,22 +2627,42 @@ export default function MainDebateScreen() {
                       styles.regularCommentShift.left;
                     const webWindowStart = Math.max(0, activeThreadIndex - 1);
                     const webWindowEnd = Math.min(threadComments.length, activeThreadIndex + 2);
+                    // Threads that were swiped or opened stay mounted so they keep their state.
+                    const placeholderHeight = activeThreadIndex === 0 &&
+                      !threadScrollRequests[comment.id] &&
+                      threadComments.every((item) => collapsedCommentDebates[item.id] ?? true)
+                      ? offscreenThreadHeights[comment.id]
+                      : undefined;
+                    const threadViewProps = {
+                      ref: (view: ComponentRef<typeof View> | null) => {
+                        commentThreadRefs.current[comment.id] = view;
+                      },
+                      onLayout: (event: LayoutChangeEvent) => {
+                        const { y, height } = event.nativeEvent.layout;
+                        commentThreadOffsets.current[comment.id] = { y, height };
+                        // A reorder can move blank space into view without any scrolling.
+                        if (placeholderHeight !== undefined) updateOffscreenThreads(mainScrollOffset.current);
+                        if (pendingVerticalThreadScroll.current === comment.id) {
+                          scrollToCommentThread(comment.id);
+                        }
+                      },
+                    };
+
+                    if (placeholderHeight !== undefined) {
+                      return (
+                        <View
+                          key={comment.id}
+                          {...threadViewProps}
+                          style={[styles.commentThread, { height: placeholderHeight }]}
+                        />
+                      );
+                    }
 
                     return (
                       <View
                         key={comment.id}
-                        ref={(view) => {
-                          commentThreadRefs.current[comment.id] = view;
-                        }}
+                        {...threadViewProps}
                         style={styles.commentThread}
-                        onLayout={(event) => {
-                          commentThreadOffsets.current[comment.id] = {
-                            y: event.nativeEvent.layout.y,
-                          };
-                          if (pendingVerticalThreadScroll.current === comment.id) {
-                            scrollToCommentThread(comment.id);
-                          }
-                        }}
                       >
                         <View
                           style={styles.commentCarouselViewport}

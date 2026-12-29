@@ -5,41 +5,28 @@ const test = require('node:test');
 const vm = require('node:vm');
 const ts = require('typescript');
 
-function load(tables, errors = {}) {
-  const supabase = {
-    from: (table) => ({
-      select() { return this; },
-      in: async (field, values) => ({
-        data: errors[table] ? null : tables[table].filter((row) => values.includes(row[field])),
-        error: errors[table] ?? null,
-      }),
-    }),
-  };
-  const source = fs.readFileSync(path.join(__dirname, '..', 'lib', 'comment-debate-activity.ts'), 'utf8');
-  const { outputText } = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS } });
-  const exports = {};
-  vm.runInNewContext(outputText, { exports, require: () => ({ supabase }), console: { error() {} } });
-  return exports.attachDebateSegments;
-}
+const source = fs.readFileSync(path.join(__dirname, '..', 'lib', 'comment-debate-activity.ts'), 'utf8');
+const { outputText } = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS } });
+const exports_ = {};
+vm.runInNewContext(outputText, { exports: exports_ });
+const { withDebateActivity } = exports_;
 
-const tables = {
-  Debate: [{ id: 'd1', root_comment_id: 'a' }, { id: 'd2', root_comment_id: 'a' }],
-  DebateSegment: [{ debate_id: 'd1', created_at: '1' }, { debate_id: 'd2', created_at: '2' }],
-};
+test('collects segments from every debate on a comment', () => {
+  const comment = withDebateActivity({
+    id: 'a',
+    debates: [{ segments: [{ created_at: '1' }] }, { segments: [{ created_at: '2' }] }],
+  });
 
-test('attaches segments from every debate on a comment', async () => {
-  const [a, b] = await load(tables)([{ id: 'a' }, { id: 'b' }]);
-
-  assert.deepEqual(Array.from(a.debate_segments, (segment) => segment.created_at), ['1', '2']);
-  assert.equal(a.has_debates, true);
-  assert.equal(b.has_debates, false);
-  assert.equal(b.debate_segments.length, 0);
+  assert.deepEqual(Array.from(comment.debate_segments, (segment) => segment.created_at), ['1', '2']);
+  assert.equal(comment.has_debates, true);
+  assert.equal('debates' in comment, false);
 });
 
-test('keeps comments loadable when debate activity fails', async () => {
-  const comments = [{ id: 'a' }];
-
-  assert.equal(await load(tables, { Debate: new Error('offline') })(comments), comments);
-  const [a] = await load(tables, { DebateSegment: new Error('offline') })(comments);
-  assert.equal(a.has_debates, true);
+test('handles a single debate object and comments without debates', () => {
+  assert.equal(withDebateActivity({ debates: { segments: [] } }).has_debates, true);
+  for (const debates of [null, []]) {
+    const comment = withDebateActivity({ debates });
+    assert.equal(comment.has_debates, false);
+    assert.equal(comment.debate_segments.length, 0);
+  }
 });

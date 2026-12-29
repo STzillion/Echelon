@@ -1,4 +1,8 @@
-import { attachDebateSegments, type DebateSegmentActivity } from '@/lib/comment-debate-activity';
+import {
+  COMMENT_DEBATE_SELECT,
+  withDebateActivity,
+  type DebateSegmentActivity,
+} from '@/lib/comment-debate-activity';
 import { supabase } from '@/lib/supabase';
 import { User } from '@/providers/PostsProvider';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -27,6 +31,8 @@ type CommentCursor = {
 };
 
 const COMMENT_PAGE_SIZE = 12;
+const COMMENT_SELECT =
+  `*, speaker:User!speaker_id(id,username,avatar), likes:Like(user_id,created_at), reposts:Repost(user_id,created_at), ${COMMENT_DEBATE_SELECT}`;
 
 const fetchCommentPage = async (
   postId: string,
@@ -35,7 +41,7 @@ const fetchCommentPage = async (
 ): Promise<{ comments: CommentItem[]; nextCursor: CommentCursor | null; hasMore: boolean }> => {
   let query = supabase
     .from('Comment')
-    .select('*, speaker:User!speaker_id(id,username,avatar), likes:Like(user_id,created_at), reposts:Repost(user_id,created_at)')
+    .select(COMMENT_SELECT)
     .eq('post_id', postId)
     .order('created_at', { ascending: Boolean(parentCommentId) })
     .order('id', { ascending: Boolean(parentCommentId) })
@@ -61,7 +67,7 @@ const fetchCommentPage = async (
   const lastComment = comments[comments.length - 1];
 
   return {
-    comments: await attachDebateSegments(comments),
+    comments: comments.map(withDebateActivity),
     nextCursor: lastComment ? { created_at: lastComment.created_at, id: lastComment.id } : cursor,
     hasMore,
   };
@@ -250,7 +256,7 @@ export const useComments = (postId?: string) => {
       visited.add(nextCommentId);
       const { data: comment, error: fetchError } = await supabase
         .from('Comment')
-        .select('*, speaker:User!speaker_id(id,username,avatar), likes:Like(user_id,created_at), reposts:Repost(user_id,created_at)')
+        .select(COMMENT_SELECT)
         .eq('post_id', postId)
         .eq('id', nextCommentId)
         .maybeSingle();
@@ -258,13 +264,13 @@ export const useComments = (postId?: string) => {
       if (fetchError) throw fetchError;
       if (!comment) throw new Error(`Could not find comment ${nextCommentId}.`);
 
-      const item = comment as unknown as CommentItem;
+      const item: CommentItem = withDebateActivity(comment as unknown as CommentItem);
       path.push(item);
       nextCommentId = item.parent_comment_id ?? null;
     }
 
     if (nextCommentId) throw new Error('A cycle was found in the comment reply chain.');
-    const orderedPath = await attachDebateSegments(path.reverse());
+    const orderedPath = path.reverse();
     orderedPath.forEach((comment) => addComment(comment, false));
     return orderedPath;
   }, [addComment, postId]);
