@@ -2717,22 +2717,27 @@ export default function MainDebateScreen() {
                             ))}
                           </View>
                           {showReplyPrompt ? (
-                            <Pressable
-                              onPress={() => {
-                                pendingCommentHighlight.current = null;
-                                setFeedCommentFocus(null);
-                                stepThreadSlide(comment.id, 1, threadComments.length);
-                              }}
-                              style={styles.replyPrompt}
-                              hitSlop={4}
-                              accessibilityRole="button"
-                              accessibilityLabel="View replies"
-                            >
-                              <Text style={styles.replyPromptText}>
-                                {Platform.OS === 'web' ? 'View replies' : 'Swipe for replies'}
-                              </Text>
-                              <ChevronRight size={scaleMainDebateUiSize(11)} color="#888" />
-                            </Pressable>
+                            Platform.OS === 'web' ? (
+                              <Pressable
+                                onPress={() => {
+                                  pendingCommentHighlight.current = null;
+                                  setFeedCommentFocus(null);
+                                  stepThreadSlide(comment.id, 1, threadComments.length);
+                                }}
+                                style={styles.replyPrompt}
+                                hitSlop={4}
+                                accessibilityRole="button"
+                                accessibilityLabel="View replies"
+                              >
+                                <Text style={styles.replyPromptText}>View replies</Text>
+                                <ChevronRight size={scaleMainDebateUiSize(11)} color="#888" />
+                              </Pressable>
+                            ) : (
+                              <View style={styles.replyPrompt}>
+                                <Text style={styles.replyPromptText}>Swipe for replies</Text>
+                                <ChevronRight size={scaleMainDebateUiSize(11)} color="#888" />
+                              </View>
+                            )
                           ) : null}
                         </View>
                         {renderActiveCommentDebates(activeThreadComment, comment.id, avatarConnectorX)}
