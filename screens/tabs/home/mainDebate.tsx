@@ -271,6 +271,7 @@ function CommentDebateSection({
           pointerEvents="none"
           style={[
             styles.debateConnectorBranch,
+            activeIndex > 0 && styles.debateReplyConnectorBranch,
             {
               top: avatarCenterY - styles.debateConnectorBranch.height / 2,
               left: connectorBranchLeft,
@@ -3392,6 +3393,9 @@ const styles = createCompactStyleSheet(
     position: 'absolute',
     height: 1,
     backgroundColor: 'rgba(34, 211, 238, 0.65)',
+  },
+  debateReplyConnectorBranch: {
+    backgroundColor: 'rgba(250, 204, 21, 0.65)',
   },
   commentCarouselViewport: {
     width: '100%',
