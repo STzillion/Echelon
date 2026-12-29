@@ -552,6 +552,10 @@ export default function MainDebateScreen() {
           created_at: reply.created_at,
           weight: ActivityWeight.reply,
         })),
+        ...(comment.debate_segments ?? []).map((segment) => ({
+          created_at: segment.created_at,
+          weight: ActivityWeight.reply,
+        })),
       ];
       return getActivityScore(comment.created_at, signals, now);
     };
@@ -1220,6 +1224,7 @@ export default function MainDebateScreen() {
   const commentThreadOffsets = useRef<Record<string, { y: number }>>({});
   const commentThreadRefs = useRef<Record<string, ComponentRef<typeof View> | null>>({});
   const pendingVerticalThreadScroll = useRef<string | null>(null);
+  const pendingHiddenDebateScroll = useRef<string | null>(null);
   const pendingVerticalThreadScrollY = useRef<number | null>(null);
   const verticalThreadScrollFrameScheduled = useRef(false);
   const pendingCommentHighlight = useRef<{ commentId: string; threadRootId: string } | null>(null);
@@ -1908,7 +1913,10 @@ export default function MainDebateScreen() {
         key={targetComment.id}
         debates={debates}
         renderDebate={renderDebate}
-        onHide={() => setCollapsedCommentDebates((current) => ({ ...current, [targetComment.id]: true }))}
+        onHide={() => {
+          pendingHiddenDebateScroll.current = threadRootId;
+          setCollapsedCommentDebates((current) => ({ ...current, [targetComment.id]: true }));
+        }}
       />
     );
   };
@@ -2249,6 +2257,13 @@ export default function MainDebateScreen() {
               }}
               onContentSizeChange={(_, height) => {
                 mainScrollContentHeight.current = height;
+                // Wait for the debates to leave the layout so the target is clamped to the new height.
+                const hiddenDebateThreadId = pendingHiddenDebateScroll.current;
+                if (hiddenDebateThreadId) {
+                  pendingHiddenDebateScroll.current = null;
+                  const targetY = getCommentThreadScrollTarget(hiddenDebateThreadId);
+                  if (targetY !== null) mainScrollRef.current?.scrollTo({ y: targetY, animated: true });
+                }
                 const pendingThreadRootId = pendingVerticalThreadScroll.current;
                 if (pendingThreadRootId) scrollToCommentThread(pendingThreadRootId);
               }}

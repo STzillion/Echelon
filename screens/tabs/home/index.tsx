@@ -4,6 +4,7 @@ import { FeedVideo, useFeedVideoVisibility } from '@/components/shared/feed-vide
 import { Text } from '@/components/ui/text';
 import type { ActivitySignal } from '@/lib/activity-ranking';
 import { ActivityWeight, getActivityScore, isRecentAuthorContent } from '@/lib/activity-ranking';
+import { attachDebateSegments } from '@/lib/comment-debate-activity';
 import { createCompactStyleSheet } from '@/lib/compact-ui';
 import { fetchHomeFeedPage, fetchRecentOwnPosts, type PostCursor } from '@/lib/post-cache';
 import { supabase } from '@/lib/supabase';
@@ -341,9 +342,14 @@ const RemoveRepost = async (orig: Post) => {
       return;
     }
 
+    const rankedSources = await attachDebateSegments(
+      (commentsResult.data ?? []).filter((comment) => sourceCommentIds.includes(comment.id))
+    );
+    const rankedSourcesById = new Map(rankedSources.map((comment) => [comment.id, comment]));
+
     if (isCurrent()) {
       setCommentContext({
-        comments: commentsResult.data ?? [],
+        comments: (commentsResult.data ?? []).map((comment) => rankedSourcesById.get(comment.id) ?? comment),
         posts: Object.fromEntries((postsResult.data ?? []).map((post: any) => [post.id, post])),
       });
     }
@@ -666,7 +672,11 @@ const RemoveRepost = async (orig: Post) => {
               .map((reply: any) => ({
                 created_at: reply.created_at,
                 weight: ActivityWeight.reply,
-              }))
+              })),
+            ...(sourceComment.debate_segments ?? []).map((segment: any) => ({
+              created_at: segment.created_at,
+              weight: ActivityWeight.reply,
+            }))
           );
         }
         if (sourcePost.repost_user_id) {
