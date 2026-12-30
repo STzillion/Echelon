@@ -22,3 +22,5 @@ Expo CLI (npm install -g expo-cli)
 Supabase project with configured database
 
 Comment debates: A comment can have multiple independent debates. Post-rooted debates remain limited to one per post. Apply the Prisma migrations to the target database before using this feature.
+
+

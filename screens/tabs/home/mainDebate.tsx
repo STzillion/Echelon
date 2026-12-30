@@ -6,7 +6,6 @@ import {
   useCommentDebates,
   useDebate,
 } from '@/hooks/use-debate';
-import { ActivityWeight, getActivityScore, isRecentAuthorContent } from '@/lib/activity-ranking';
 import { findOffscreenThreads, groupCommentsByThread } from '@/lib/comment-threads';
 import { createCompactStyleSheet } from '@/lib/compact-ui';
 import { supabase } from '@/lib/supabase';
@@ -530,53 +529,13 @@ export default function MainDebateScreen() {
     addComment,
     updateComment,
     refetch: refetchComments,
-  } = useComments(rootPost?.id);
+  } = useComments(rootPost?.id, currentUser?.id);
   const threadsById = React.useMemo(() => groupCommentsByThread(comments ?? []), [comments]);
-  const rankedTopLevelComments = React.useMemo(() => {
-    const allComments = comments ?? [];
-    const topLevelComments = allComments.filter((comment) => !comment.parent_comment_id);
-    const now = Date.now();
-    const newestOwnComment = topLevelComments
-      .filter((comment) =>
-        comment.speaker_id === currentUser?.id &&
-        isRecentAuthorContent(comment.created_at, now)
-      )
-      .sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at))[0];
-
-    const getCommentActivityScore = (comment: CommentItem) => {
-      const replies = (threadsById.get(comment.id) ?? [])
-        .filter((item) => item.parent_comment_id === comment.id);
-      const signals = [
-        ...(comment.likes ?? []).map((like) => ({
-          created_at: like.created_at,
-          weight: ActivityWeight.like,
-        })),
-        ...(comment.reposts ?? []).map((repost) => ({
-          created_at: repost.created_at,
-          weight: ActivityWeight.repost,
-        })),
-        ...replies.map((reply) => ({
-          created_at: reply.created_at,
-          weight: ActivityWeight.reply,
-        })),
-        ...(comment.debate_segments ?? []).map((segment) => ({
-          created_at: segment.created_at,
-          weight: ActivityWeight.reply,
-        })),
-      ];
-      return getActivityScore(comment.created_at, signals, now);
-    };
-
-    return [...topLevelComments].sort((a, b) => {
-      const aIsNewestOwnComment = a.id === newestOwnComment?.id;
-      const bIsNewestOwnComment = b.id === newestOwnComment?.id;
-      if (aIsNewestOwnComment !== bIsNewestOwnComment) return aIsNewestOwnComment ? -1 : 1;
-
-      const activityDifference = getCommentActivityScore(b) - getCommentActivityScore(a);
-      if (activityDifference !== 0) return activityDifference;
-      return Date.parse(b.created_at) - Date.parse(a.created_at);
-    });
-  }, [comments, threadsById, currentUser?.id]);
+  // Already in thread-score order: see the ranked_comment_threads database function.
+  const rankedTopLevelComments = React.useMemo(
+    () => (comments ?? []).filter((comment) => !comment.parent_comment_id),
+    [comments]
+  );
   const {
     commentDebates,
     load: loadCommentDebates,

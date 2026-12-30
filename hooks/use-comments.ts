@@ -34,27 +34,60 @@ const COMMENT_PAGE_SIZE = 12;
 const COMMENT_SELECT =
   `*, speaker:User!speaker_id(id,username,avatar), likes:Like(user_id,created_at), reposts:Repost(user_id,created_at), ${COMMENT_DEBATE_SELECT}`;
 
-const fetchCommentPage = async (
+// Top-level comments come in thread-score order, calculated by the database.
+const fetchRankedThreadPage = async (
   postId: string,
-  parentCommentId: string | null,
+  viewerId: string | null,
+  asOf: string | null,
+  offset: number
+) => {
+  const { data: ranking, error: rankingError } = await supabase.rpc('ranked_comment_threads', {
+    p_post_id: postId,
+    p_viewer_id: viewerId,
+    p_as_of: asOf,
+    p_limit: COMMENT_PAGE_SIZE + 1,
+    p_offset: offset,
+  });
+  if (rankingError) throw rankingError;
+
+  const ranked = (ranking ?? []) as { comment_id: string; as_of: string }[];
+  const ids = ranked.slice(0, COMMENT_PAGE_SIZE).map((row) => row.comment_id);
+  let comments: CommentItem[] = [];
+  if (ids.length) {
+    const { data, error } = await supabase.from('Comment').select(COMMENT_SELECT).in('id', ids);
+    if (error) throw error;
+    const byId = new Map(((data ?? []) as unknown as CommentItem[]).map((row) => [row.id, row]));
+    comments = ids.flatMap((id) => {
+      const row = byId.get(id);
+      return row ? [withDebateActivity(row)] : [];
+    });
+  }
+
+  return {
+    comments,
+    asOf: ranked[0]?.as_of ?? asOf,
+    nextOffset: offset + ids.length,
+    hasMore: ranked.length > COMMENT_PAGE_SIZE,
+  };
+};
+
+const fetchReplyPage = async (
+  postId: string,
+  parentCommentId: string,
   cursor: CommentCursor | null
 ): Promise<{ comments: CommentItem[]; nextCursor: CommentCursor | null; hasMore: boolean }> => {
   let query = supabase
     .from('Comment')
     .select(COMMENT_SELECT)
     .eq('post_id', postId)
-    .order('created_at', { ascending: Boolean(parentCommentId) })
-    .order('id', { ascending: Boolean(parentCommentId) })
+    .eq('parent_comment_id', parentCommentId)
+    .order('created_at', { ascending: true })
+    .order('id', { ascending: true })
     .limit(COMMENT_PAGE_SIZE + 1);
 
-  query = parentCommentId
-    ? query.eq('parent_comment_id', parentCommentId)
-    : query.is('parent_comment_id', null);
-
   if (cursor) {
-    const cursorOperator = parentCommentId ? 'gt' : 'lt';
     query = query.or(
-      `created_at.${cursorOperator}.${cursor.created_at},and(created_at.eq.${cursor.created_at},id.${cursorOperator}.${cursor.id})`
+      `created_at.gt.${cursor.created_at},and(created_at.eq.${cursor.created_at},id.gt.${cursor.id})`
     );
   }
 
@@ -73,7 +106,7 @@ const fetchCommentPage = async (
   };
 };
 
-export const useComments = (postId?: string) => {
+export const useComments = (postId?: string, viewerId?: string) => {
   const [topLevelComments, setTopLevelComments] = useState<CommentItem[]>([]);
   const [threadReplies, setThreadReplies] = useState<Record<string, CommentItem[]>>({});
   const [commentCount, setCommentCount] = useState(0);
@@ -85,7 +118,8 @@ export const useComments = (postId?: string) => {
   const [threadHasMore, setThreadHasMore] = useState<Record<string, boolean>>({});
   const [error, setError] = useState<Error | null>(null);
 
-  const topCursor = useRef<CommentCursor | null>(null);
+  const topPage = useRef<{ offset: number; asOf: string | null }>({ offset: 0, asOf: null });
+  const viewerIdRef = useRef(viewerId);
   const topHasMore = useRef(true);
   const topLoading = useRef(new Set<string>());
   const threadCursors = useRef<Record<string, CommentCursor | null>>({});
@@ -100,7 +134,7 @@ export const useComments = (postId?: string) => {
 
     topLoading.current.add(postId);
     if (reset) {
-      topCursor.current = null;
+      topPage.current = { offset: 0, asOf: null };
       topHasMore.current = true;
       if (!preserveThreadPages) {
         knownCommentIds.current.clear();
@@ -122,7 +156,7 @@ export const useComments = (postId?: string) => {
 
     try {
       const [page, countResult] = await Promise.all([
-        fetchCommentPage(postId, null, reset ? null : topCursor.current),
+        fetchRankedThreadPage(postId, viewerIdRef.current ?? null, topPage.current.asOf, topPage.current.offset),
         reset
           ? supabase
             .from('Comment')
@@ -135,14 +169,15 @@ export const useComments = (postId?: string) => {
       if (currentPostId.current !== postId) return 0;
       if (countResult?.error) throw countResult.error;
 
-      topCursor.current = page.nextCursor;
+      topPage.current = { offset: page.nextOffset, asOf: page.asOf };
       topHasMore.current = page.hasMore;
       setHasMoreTopLevel(page.hasMore);
       page.comments.forEach((comment) => knownCommentIds.current.add(comment.id));
       setTopLevelComments((current) => {
-        const base = reset ? [] : current;
-        const knownIds = new Set(base.map((comment) => comment.id));
-        return [...base, ...page.comments.filter((comment) => !knownIds.has(comment.id))];
+        // A comment opened by a link may already be listed; move it to its ranked place.
+        const pageIds = new Set(page.comments.map((comment) => comment.id));
+        const base = reset ? [] : current.filter((comment) => !pageIds.has(comment.id));
+        return [...base, ...page.comments];
       });
       if (countResult) setCommentCount(countResult.count ?? 0);
       return page.comments.length;
@@ -169,7 +204,7 @@ export const useComments = (postId?: string) => {
     setLoadingThreads((current) => ({ ...current, [threadRootId]: true }));
     setThreadErrors((current) => ({ ...current, [threadRootId]: null }));
     try {
-      const page = await fetchCommentPage(postId, threadRootId, threadCursors.current[threadRootId] ?? null);
+      const page = await fetchReplyPage(postId, threadRootId, threadCursors.current[threadRootId] ?? null);
       if (currentPostId.current !== postId) return;
 
       threadCursors.current[threadRootId] = page.nextCursor;
@@ -193,6 +228,10 @@ export const useComments = (postId?: string) => {
       setLoadingThreads((current) => ({ ...current, [threadRootId]: false }));
     }
   }, [postId]);
+
+  useEffect(() => {
+    viewerIdRef.current = viewerId;
+  }, [viewerId]);
 
   useEffect(() => {
     currentPostId.current = postId;
@@ -237,9 +276,8 @@ export const useComments = (postId?: string) => {
     } else {
       setTopLevelComments((current) => {
         if (current.some((item) => item.id === comment.id)) return current;
-        return [...current, comment].sort((a, b) =>
-          a.created_at.localeCompare(b.created_at) || a.id.localeCompare(b.id)
-        );
+        // Newly posted comments go first; ones fetched for a link wait at the end.
+        return incrementCount ? [comment, ...current] : [...current, comment];
       });
     }
     if (incrementCount) setCommentCount((count) => count + 1);
