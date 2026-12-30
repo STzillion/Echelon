@@ -15,15 +15,34 @@ test('lists threads in database rank order and pages with the same ranking time'
   let stateIndex = 0;
   const refs = [];
   let refIndex = 0;
+  let replyRequests = 0;
+  const replyQuery = {
+    eq() { return this; },
+    order() { return this; },
+    or() { return this; },
+    limit: async () => {
+      replyRequests++;
+      return { data: [{ id: 'r1', parent_comment_id: 'c0', created_at: '1' }], error: null };
+    },
+  };
   const supabase = {
     rpc: async (name, args) => {
       calls.push(args);
-      return { data: pages[calls.length - 1].map((comment_id) => ({ comment_id, as_of: 'ranked-at' })), error: null };
+      return {
+        data: pages[calls.length - 1].map((comment_id) => ({
+          comment_id, reply_count: comment_id === 'c0' ? 1 : 0, as_of: 'ranked-at',
+        })),
+        error: null,
+      };
     },
     from: () => ({
-      select() { return this; },
-      // Rows come back in a different order than they were ranked.
-      in: async (field, ids) => ({ data: [...ids].reverse().map((id) => ({ id })), error: null }),
+      select() {
+        return {
+          // Rows come back in a different order than they were ranked.
+          in: async (field, ids) => ({ data: [...ids].reverse().map((id) => ({ id })), error: null }),
+          eq: () => replyQuery,
+        };
+      },
     }),
   };
   const mocks = {
@@ -57,6 +76,15 @@ test('lists threads in database rank order and pages with the same ranking time'
 
   await render().loadMoreTopLevel();
   assert.deepEqual(ids(), pages[0].slice(0, 12));
+
+  // Opening the page requests no replies, only how many there are.
+  assert.equal(replyRequests, 0);
+  assert.equal(render().unloadedReplies.c0, 1);
+  const first = render().loadMoreThreadReplies('c0', true);
+  assert.equal(render().loadMoreThreadReplies('c0', true), first);
+  assert.equal((await first)[0].id, 'r1');
+  assert.equal(replyRequests, 1);
+  assert.equal(render().unloadedReplies.c0, undefined);
 
   render().addComment({ id: 'mine' });
   await render().loadMoreTopLevel();

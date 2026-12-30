@@ -50,8 +50,13 @@ const fetchRankedThreadPage = async (
   });
   if (rankingError) throw rankingError;
 
-  const ranked = (ranking ?? []) as { comment_id: string; as_of: string }[];
-  const ids = ranked.slice(0, COMMENT_PAGE_SIZE).map((row) => row.comment_id);
+  const ranked = (ranking ?? []) as { comment_id: string; reply_count?: number; as_of: string }[];
+  const pageRows = ranked.slice(0, COMMENT_PAGE_SIZE);
+  const ids = pageRows.map((row) => row.comment_id);
+  const replyCounts: Record<string, number> = {};
+  pageRows.forEach((row) => {
+    if (row.reply_count !== undefined) replyCounts[row.comment_id] = row.reply_count;
+  });
   let comments: CommentItem[] = [];
   if (ids.length) {
     const { data, error } = await supabase.from('Comment').select(COMMENT_SELECT).in('id', ids);
@@ -65,6 +70,7 @@ const fetchRankedThreadPage = async (
 
   return {
     comments,
+    replyCounts,
     asOf: ranked[0]?.as_of ?? asOf,
     nextOffset: offset + ids.length,
     hasMore: ranked.length > COMMENT_PAGE_SIZE,
@@ -117,6 +123,7 @@ export const useComments = (postId?: string, viewerId?: string) => {
   const [hasMoreTopLevel, setHasMoreTopLevel] = useState(true);
   const [threadHasMore, setThreadHasMore] = useState<Record<string, boolean>>({});
   const [error, setError] = useState<Error | null>(null);
+  const [replyCounts, setReplyCounts] = useState<Record<string, number>>({});
 
   const topPage = useRef<{ offset: number; asOf: string | null }>({ offset: 0, asOf: null });
   const viewerIdRef = useRef(viewerId);
@@ -124,7 +131,7 @@ export const useComments = (postId?: string, viewerId?: string) => {
   const topLoading = useRef(new Set<string>());
   const threadCursors = useRef<Record<string, CommentCursor | null>>({});
   const threadHasMoreRef = useRef<Record<string, boolean>>({});
-  const threadLoading = useRef<Set<string>>(new Set());
+  const threadLoading = useRef(new Map<string, Promise<CommentItem[]>>());
   const knownCommentIds = useRef(new Set<string>());
   const currentPostId = useRef(postId);
 
@@ -144,6 +151,7 @@ export const useComments = (postId?: string, viewerId?: string) => {
         setThreadErrors({});
         setThreadReplies({});
         setThreadHasMore({});
+        setReplyCounts({});
       }
       setTopLevelComments([]);
       setHasMoreTopLevel(true);
@@ -172,6 +180,7 @@ export const useComments = (postId?: string, viewerId?: string) => {
       topPage.current = { offset: page.nextOffset, asOf: page.asOf };
       topHasMore.current = page.hasMore;
       setHasMoreTopLevel(page.hasMore);
+      setReplyCounts((current) => ({ ...current, ...page.replyCounts }));
       page.comments.forEach((comment) => knownCommentIds.current.add(comment.id));
       setTopLevelComments((current) => {
         // A comment opened by a link may already be listed; move it to its ranked place.
@@ -195,38 +204,47 @@ export const useComments = (postId?: string, viewerId?: string) => {
     }
   }, [postId]);
 
-  const loadMoreThreadReplies = useCallback(async (threadRootId: string, onlyIfUnloaded = false) => {
-    if (!postId || threadLoading.current.has(threadRootId)) return;
-    if (threadHasMoreRef.current[threadRootId] === false) return;
-    if (onlyIfUnloaded && Object.prototype.hasOwnProperty.call(threadCursors.current, threadRootId)) return;
+  // Resolves to the replies that were fetched. Callers during a request share it.
+  const loadMoreThreadReplies = useCallback((threadRootId: string, onlyIfUnloaded = false): Promise<CommentItem[]> => {
+    const pending = threadLoading.current.get(threadRootId);
+    if (pending) return pending;
+    if (!postId || threadHasMoreRef.current[threadRootId] === false) return Promise.resolve([]);
+    if (onlyIfUnloaded && Object.prototype.hasOwnProperty.call(threadCursors.current, threadRootId)) {
+      return Promise.resolve([]);
+    }
 
-    threadLoading.current.add(threadRootId);
     setLoadingThreads((current) => ({ ...current, [threadRootId]: true }));
     setThreadErrors((current) => ({ ...current, [threadRootId]: null }));
-    try {
-      const page = await fetchReplyPage(postId, threadRootId, threadCursors.current[threadRootId] ?? null);
-      if (currentPostId.current !== postId) return;
+    const request = (async () => {
+      try {
+        const page = await fetchReplyPage(postId, threadRootId, threadCursors.current[threadRootId] ?? null);
+        if (currentPostId.current !== postId) return [];
 
-      threadCursors.current[threadRootId] = page.nextCursor;
-      threadHasMoreRef.current[threadRootId] = page.hasMore;
-      setThreadHasMore((current) => ({ ...current, [threadRootId]: page.hasMore }));
-      page.comments.forEach((comment) => knownCommentIds.current.add(comment.id));
-      setThreadReplies((current) => {
-        const existing = current[threadRootId] ?? [];
-        const knownIds = new Set(existing.map((comment) => comment.id));
-        return {
-          ...current,
-          [threadRootId]: [...existing, ...page.comments.filter((comment) => !knownIds.has(comment.id))],
-        };
-      });
-    } catch (cause) {
-      const loadError = cause instanceof Error ? cause : new Error(String(cause));
-      setThreadErrors((current) => ({ ...current, [threadRootId]: loadError }));
-      console.error(`Error loading replies for comment ${threadRootId}:`, loadError);
-    } finally {
-      threadLoading.current.delete(threadRootId);
-      setLoadingThreads((current) => ({ ...current, [threadRootId]: false }));
-    }
+        threadCursors.current[threadRootId] = page.nextCursor;
+        threadHasMoreRef.current[threadRootId] = page.hasMore;
+        setThreadHasMore((current) => ({ ...current, [threadRootId]: page.hasMore }));
+        page.comments.forEach((comment) => knownCommentIds.current.add(comment.id));
+        setThreadReplies((current) => {
+          const existing = current[threadRootId] ?? [];
+          const knownIds = new Set(existing.map((comment) => comment.id));
+          return {
+            ...current,
+            [threadRootId]: [...existing, ...page.comments.filter((comment) => !knownIds.has(comment.id))],
+          };
+        });
+        return page.comments;
+      } catch (cause) {
+        const loadError = cause instanceof Error ? cause : new Error(String(cause));
+        setThreadErrors((current) => ({ ...current, [threadRootId]: loadError }));
+        console.error(`Error loading replies for comment ${threadRootId}:`, loadError);
+        return [];
+      } finally {
+        threadLoading.current.delete(threadRootId);
+        setLoadingThreads((current) => ({ ...current, [threadRootId]: false }));
+      }
+    })();
+    threadLoading.current.set(threadRootId, request);
+    return request;
   }, [postId]);
 
   useEffect(() => {
@@ -263,6 +281,11 @@ export const useComments = (postId?: string, viewerId?: string) => {
 
     if (comment.parent_comment_id) {
       const threadRootId = comment.parent_comment_id;
+      if (incrementCount) {
+        setReplyCounts((current) => current[threadRootId] === undefined
+          ? current
+          : { ...current, [threadRootId]: current[threadRootId] + 1 });
+      }
       setThreadReplies((current) => {
         const replies = current[threadRootId] ?? [];
         if (replies.some((item) => item.id === comment.id)) return current;
@@ -274,6 +297,7 @@ export const useComments = (postId?: string, viewerId?: string) => {
         };
       });
     } else {
+      if (incrementCount) setReplyCounts((current) => ({ ...current, [comment.id]: 0 }));
       setTopLevelComments((current) => {
         if (current.some((item) => item.id === comment.id)) return current;
         // Newly posted comments go first; ones fetched for a link wait at the end.
@@ -309,9 +333,20 @@ export const useComments = (postId?: string, viewerId?: string) => {
 
     if (nextCommentId) throw new Error('A cycle was found in the comment reply chain.');
     const orderedPath = path.reverse();
+    // Load the thread's earlier replies first so the target keeps its place among them.
+    if (orderedPath.length > 1) await loadMoreThreadReplies(orderedPath[0].id, true);
     orderedPath.forEach((comment) => addComment(comment, false));
     return orderedPath;
-  }, [addComment, postId]);
+  }, [addComment, loadMoreThreadReplies, postId]);
+
+  // How many replies each thread has that haven't been downloaded yet.
+  const unloadedReplies = useMemo(
+    () => Object.fromEntries(Object.entries(replyCounts).flatMap(([rootId, count]) => {
+      const missing = count - (threadReplies[rootId]?.length ?? 0);
+      return missing > 0 && threadHasMore[rootId] !== false ? [[rootId, missing] as const] : [];
+    })),
+    [replyCounts, threadReplies, threadHasMore]
+  );
 
   const data = useMemo(
     () => [...topLevelComments, ...Object.values(threadReplies).flat()],
@@ -334,6 +369,8 @@ export const useComments = (postId?: string, viewerId?: string) => {
     topLevelComments,
     threadReplies,
     threadErrors,
+    replyCounts,
+    unloadedReplies,
     commentCount,
     isLoading,
     isLoadingMoreTopLevel,

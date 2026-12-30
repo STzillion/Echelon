@@ -153,6 +153,8 @@ function createCommentMediaFilename(extension: 'jpg' | 'mp4') {
   return `${Date.now()}-comment.${extension}`;
 }
 
+const loadingSlideId = (threadRootId: string) => `${threadRootId}-loading-replies`;
+
 type ThreadScrollRequest = {
   token: number;
   index?: number;
@@ -521,6 +523,8 @@ export default function MainDebateScreen() {
     isLoadingMoreTopLevel,
     hasMoreTopLevel,
     threadErrors,
+    replyCounts,
+    unloadedReplies,
     isThreadLoading,
     threadHasMore,
     loadMoreTopLevel,
@@ -531,6 +535,22 @@ export default function MainDebateScreen() {
     refetch: refetchComments,
   } = useComments(rootPost?.id, currentUser?.id);
   const threadsById = React.useMemo(() => groupCommentsByThread(comments ?? []), [comments]);
+
+  const getThreadComments = useCallback(
+    (threadRootId: string) => threadsById.get(threadRootId) ?? [],
+    [threadsById]
+  );
+
+  // Loaded comments, plus one spinner slide while the thread has replies still to fetch.
+  const getThreadSlides = useCallback(
+    (threadRootId: string): { id: string }[] => {
+      const threadComments = getThreadComments(threadRootId);
+      return unloadedReplies[threadRootId]
+        ? [...threadComments, { id: loadingSlideId(threadRootId) }]
+        : threadComments;
+    },
+    [getThreadComments, unloadedReplies]
+  );
   // Already in thread-score order: see the ranked_comment_threads database function.
   const rankedTopLevelComments = React.useMemo(
     () => (comments ?? []).filter((comment) => !comment.parent_comment_id),
@@ -824,7 +844,7 @@ export default function MainDebateScreen() {
   const stepThreadSlide = (threadRootId: string, direction: -1 | 1, slideCount: number) => {
     const threadComments = getThreadComments(threadRootId);
     const activeId = activeThreadCommentIds[threadRootId];
-    const activeIndex = Math.max(0, threadComments.findIndex((comment) => comment.id === activeId));
+    const activeIndex = Math.max(0, getThreadSlides(threadRootId).findIndex((slide) => slide.id === activeId));
     const currentIndex = activeId ? activeIndex : 0;
     const nextIndex = Math.max(0, Math.min(currentIndex + direction, slideCount - 1));
     if (nextIndex === currentIndex) return;
@@ -860,13 +880,26 @@ export default function MainDebateScreen() {
     });
   };
 
+  // Once the replies arrive, the slide being viewed stops being a spinner.
+  const showLoadedReply = (threadRootId: string, loaded: CommentItem[], slideIndex: number) => {
+    void loadMoreThreadReplies(threadRootId).then((replies) => {
+      const reply = replies.find((item) => !loaded.some((comment) => comment.id === item.id));
+      if (!reply || lastThreadSlideIndices.current[threadRootId] !== slideIndex) return;
+      setActiveThreadCommentIds((ids) => ({ ...ids, [threadRootId]: reply.id }));
+    });
+  };
+
   const handleThreadCarouselPageChange = (
     threadRootId: string,
     threadComments: CommentItem[],
     index: number
   ) => {
-    const boundedIndex = Math.max(0, Math.min(index, threadComments.length - 1));
-    const activeCommentId = threadComments[boundedIndex]?.id ?? threadRootId;
+    const lastSlide = threadComments.length - (unloadedReplies[threadRootId] ? 0 : 1);
+    const boundedIndex = Math.max(0, Math.min(index, lastSlide));
+    const isLoadingSlide = boundedIndex === threadComments.length;
+    const activeCommentId = isLoadingSlide
+      ? loadingSlideId(threadRootId)
+      : threadComments[boundedIndex]?.id ?? threadRootId;
     setActiveThreadCommentIds((ids) =>
       ids[threadRootId] === activeCommentId
         ? ids
@@ -874,6 +907,11 @@ export default function MainDebateScreen() {
     );
 
     if (lastThreadSlideIndices.current[threadRootId] === boundedIndex) return;
+    if (isLoadingSlide) {
+      lastThreadSlideIndices.current[threadRootId] = boundedIndex;
+      showLoadedReply(threadRootId, threadComments, boundedIndex);
+      return;
+    }
     lastThreadSlideIndices.current[threadRootId] = boundedIndex;
     prefetchNextThreadImage(threadComments, boundedIndex);
     if (boundedIndex === 0) return;
@@ -1385,13 +1423,8 @@ export default function MainDebateScreen() {
     if (nativeThreadScrollRetryTimer.current) clearTimeout(nativeThreadScrollRetryTimer.current);
   }, []);
 
-  const getThreadComments = useCallback(
-    (threadRootId: string) => threadsById.get(threadRootId) ?? [],
-    [threadsById]
-  );
-
   const requestThreadScroll = useCallback((threadRootId: string, index: number) => {
-    const threadComments = getThreadComments(threadRootId);
+    const threadComments = getThreadSlides(threadRootId);
     if (!threadComments.length) return;
     const boundedIndex = Math.max(0, Math.min(index, threadComments.length - 1));
     const offset = boundedIndex * threadSlideWidth;
@@ -1407,7 +1440,7 @@ export default function MainDebateScreen() {
       ...ids,
       [threadRootId]: threadComments[boundedIndex]?.id ?? threadRootId,
     }));
-  }, [getThreadComments, threadSlideWidth]);
+  }, [getThreadSlides, threadSlideWidth]);
 
   useEffect(() => {
     Object.entries(pendingThreadTargets.current).forEach(([threadRootId, { commentId: targetCommentId, focusAndScroll }]) => {
@@ -2034,6 +2067,9 @@ export default function MainDebateScreen() {
         return;
       }
 
+      // Earlier replies load first so the new one is added after them.
+      if (replyingTo) await loadMoreThreadReplies(replyingTo.threadRootId, true);
+
       const { data, error } = await supabase.from('Comment').insert({
         id: Crypto.randomUUID(),
         post_id: rootPost.id,
@@ -2569,12 +2605,51 @@ export default function MainDebateScreen() {
                   rankedTopLevelComments.map((comment) => {
                     const threadComments = getThreadComments(comment.id);
                     const activeThreadCommentId = activeThreadCommentIds[comment.id];
+                    const threadSlides = getThreadSlides(comment.id);
                     const activeThreadIndex = Math.max(
                       0,
-                      threadComments.findIndex((item) => item.id === activeThreadCommentId)
+                      threadSlides.findIndex((item) => item.id === activeThreadCommentId)
                     );
-                    const activeThreadComment = threadComments[activeThreadIndex];
-                    const showReplyPrompt = activeThreadIndex === 0 && threadComments.length > 1;
+                    // Undefined while the spinner slide is showing.
+                    const activeThreadComment: CommentItem | undefined = threadComments[activeThreadIndex];
+                    const unloadedReplyCount = unloadedReplies[comment.id] ?? 0;
+                    const showReplyPrompt = activeThreadIndex === 0 && threadSlides.length > 1;
+                    // One dot per reply, without listing more unloaded ones than a first page holds.
+                    const dotCount = Math.max(
+                      threadSlides.length,
+                      Math.min(threadComments.length + unloadedReplyCount, 13)
+                    );
+                    const renderSlide = (slide: { id: string }) => {
+                      if (slide.id !== loadingSlideId(comment.id)) {
+                        return renderThreadCommentCard(
+                          slide as CommentItem,
+                          comment.id,
+                          activeThreadCommentId
+                            ? activeThreadCommentId === slide.id
+                            : slide.id === comment.id
+                        );
+                      }
+                      return (
+                        <View
+                          style={[
+                            styles.replyLoadingSlide,
+                            { width: threadSlideWidth, height: threadCommentHeights[comment.id] },
+                          ]}
+                        >
+                          {threadErrors[comment.id] ? (
+                            <Pressable
+                              onPress={() => showLoadedReply(comment.id, threadComments, threadComments.length)}
+                              accessibilityRole="button"
+                              accessibilityLabel="Retry loading replies"
+                            >
+                              <Text style={styles.replyPromptText}>Could not load replies. Tap to retry.</Text>
+                            </Pressable>
+                          ) : (
+                            <ActivityIndicator color="#22d3ee" />
+                          )}
+                        </View>
+                      );
+                    };
                     const isDebateExpanded = Boolean(
                       activeThreadComment &&
                       commentDebates[activeThreadComment.id] &&
@@ -2585,7 +2660,7 @@ export default function MainDebateScreen() {
                       styles.regularCommentLayout.paddingLeft + styles.regularCommentAvatar.width / 2 +
                       styles.regularCommentShift.left;
                     const webWindowStart = Math.max(0, activeThreadIndex - 1);
-                    const webWindowEnd = Math.min(threadComments.length, activeThreadIndex + 2);
+                    const webWindowEnd = Math.min(threadSlides.length, activeThreadIndex + 2);
                     // Threads that were swiped or opened stay mounted so they keep their state.
                     const placeholderHeight = activeThreadIndex === 0 &&
                       !threadScrollRequests[comment.id] &&
@@ -2632,23 +2707,19 @@ export default function MainDebateScreen() {
                         >
                           <CommentThreadScroller
                             width={threadSlideWidth}
-                            height={activeThreadComment ? threadCommentHeights[activeThreadComment.id] : undefined}
-                            items={threadComments}
-                            extraData={feedCommentFocus}
-                            slideCount={threadComments.length}
+                            height={threadCommentHeights[activeThreadComment?.id ?? comment.id]}
+                            items={threadSlides}
+                            extraData={[feedCommentFocus, threadErrors[comment.id]]}
+                            slideCount={threadSlides.length}
                             request={threadScrollRequests[comment.id]}
                             onUserScrollBegin={() => {
+                              // Start fetching as soon as the swipe begins.
+                              if (unloadedReplyCount) void loadMoreThreadReplies(comment.id, true);
                               collapseThreadDebates(threadComments);
                               pendingCommentHighlight.current = null;
                               setFeedCommentFocus(null);
                             }}
-                            renderItem={(item) => renderThreadCommentCard(
-                              item,
-                              comment.id,
-                              activeThreadCommentId
-                                ? activeThreadCommentId === item.id
-                                : item.id === comment.id
-                            )}
+                            renderItem={renderSlide}
                             onScrollPositionChange={(offset) => {
                               const index = Math.round(offset / threadSlideWidth);
                               handleThreadCarouselPageChange(comment.id, threadComments, index);
@@ -2659,7 +2730,9 @@ export default function MainDebateScreen() {
                                 threadComments.findIndex((item) => item.id === activeThreadCommentId)
                               );
                               prefetchNextThreadImage(threadComments, activeIndex);
+                              // Without a reply count, fetch now to learn whether there are replies.
                               if (
+                                replyCounts[comment.id] === undefined &&
                                 threadComments.length === 1 &&
                                 threadHasMore(comment.id) &&
                                 !isThreadLoading(comment.id) &&
@@ -2679,24 +2752,16 @@ export default function MainDebateScreen() {
                                 {webWindowStart > 0 ? (
                                   <View style={{ width: webWindowStart * threadSlideWidth }} />
                                 ) : null}
-                                {threadComments.slice(webWindowStart, webWindowEnd).map((item) => (
-                                  <Fragment key={item.id}>
-                                    {renderThreadCommentCard(
-                                      item,
-                                      comment.id,
-                                      activeThreadCommentId
-                                        ? activeThreadCommentId === item.id
-                                        : item.id === comment.id
-                                    )}
-                                  </Fragment>
+                                {threadSlides.slice(webWindowStart, webWindowEnd).map((item) => (
+                                  <Fragment key={item.id}>{renderSlide(item)}</Fragment>
                                 ))}
                               </>
                             ) : null}
                           </CommentThreadScroller>
-                          {Platform.OS === 'web' && threadComments.length > 1 ? (
+                          {Platform.OS === 'web' && threadSlides.length > 1 ? (
                             <View pointerEvents="box-none" style={styles.webCarouselArrows}>
                               <Pressable
-                                onPress={() => stepThreadSlide(comment.id, -1, threadComments.length)}
+                                onPress={() => stepThreadSlide(comment.id, -1, threadSlides.length)}
                                 disabled={activeThreadIndex <= 0}
                                 accessibilityRole="button"
                                 accessibilityLabel="Previous comment"
@@ -2705,11 +2770,11 @@ export default function MainDebateScreen() {
                                 <ChevronLeft size={scaleMainDebateUiSize(17)} color="#fff" />
                               </Pressable>
                               <Pressable
-                                onPress={() => stepThreadSlide(comment.id, 1, threadComments.length)}
-                                disabled={activeThreadIndex >= threadComments.length - 1}
+                                onPress={() => stepThreadSlide(comment.id, 1, threadSlides.length)}
+                                disabled={activeThreadIndex >= threadSlides.length - 1}
                                 accessibilityRole="button"
                                 accessibilityLabel="Next comment"
-                                style={[styles.webCarouselArrow, styles.webCarouselArrowRight, activeThreadIndex >= threadComments.length - 1 && styles.webCarouselArrowDisabled]}
+                                style={[styles.webCarouselArrow, styles.webCarouselArrowRight, activeThreadIndex >= threadSlides.length - 1 && styles.webCarouselArrowDisabled]}
                               >
                                 <ChevronRight size={scaleMainDebateUiSize(17)} color="#fff" />
                               </Pressable>
@@ -2720,7 +2785,7 @@ export default function MainDebateScreen() {
                           styles.threadPagination,
                           styles.commentPaginationRow,
                           isDebateExpanded ? styles.connectedThreadPagination : styles.compactCommentPagination,
-                          !isDebateExpanded && threadComments.length > 1 && styles.replyPagination,
+                          !isDebateExpanded && threadSlides.length > 1 && styles.replyPagination,
                         ]}>
                           {isDebateExpanded ? (
                             <View
@@ -2729,7 +2794,7 @@ export default function MainDebateScreen() {
                             />
                           ) : null}
                           <View style={styles.commentThreadDots}>
-                            {Array.from({ length: threadComments.length }).map((_, index) => (
+                            {Array.from({ length: dotCount }).map((_, index) => (
                               <View
                                 key={index}
                                 style={[
@@ -2745,7 +2810,7 @@ export default function MainDebateScreen() {
                                 onPress={() => {
                                   pendingCommentHighlight.current = null;
                                   setFeedCommentFocus(null);
-                                  stepThreadSlide(comment.id, 1, threadComments.length);
+                                  stepThreadSlide(comment.id, 1, threadSlides.length);
                                 }}
                                 style={styles.replyPrompt}
                                 hitSlop={4}
@@ -3603,6 +3668,11 @@ const styles = createCompactStyleSheet(
   },
   replyPagination: {
     minHeight: 14,
+  },
+  replyLoadingSlide: {
+    minHeight: 80,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   replyPrompt: {
     flexDirection: 'row',
