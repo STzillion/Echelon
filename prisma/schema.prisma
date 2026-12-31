@@ -171,6 +171,7 @@ model Comment {
 
   @@index([post_id])
   @@index([parent_comment_id])
+  @@index([parent_comment_id, created_at])
   @@index([reply_to_comment_id])
 }
 

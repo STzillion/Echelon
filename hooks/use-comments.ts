@@ -31,8 +31,11 @@ type CommentCursor = {
 };
 
 const COMMENT_PAGE_SIZE = 12;
+const PRELOADED_REPLIES = 2;
 const COMMENT_SELECT =
   `*, speaker:User!speaker_id(id,username,avatar), likes:Like(user_id,created_at), reposts:Repost(user_id,created_at), ${COMMENT_DEBATE_SELECT}`;
+// Also brings each comment's first replies, so the first swipes don't wait.
+const THREAD_SELECT = `${COMMENT_SELECT}, replies:Comment!parent_comment_id(${COMMENT_SELECT})`;
 
 // Top-level comments come in thread-score order, calculated by the database.
 const fetchRankedThreadPage = async (
@@ -58,18 +61,30 @@ const fetchRankedThreadPage = async (
     if (row.reply_count !== undefined) replyCounts[row.comment_id] = row.reply_count;
   });
   let comments: CommentItem[] = [];
+  const replies: Record<string, CommentItem[]> = {};
   if (ids.length) {
-    const { data, error } = await supabase.from('Comment').select(COMMENT_SELECT).in('id', ids);
+    const { data, error } = await supabase
+      .from('Comment')
+      .select(THREAD_SELECT)
+      .in('id', ids)
+      .order('created_at', { referencedTable: 'replies', ascending: true })
+      .order('id', { referencedTable: 'replies', ascending: true })
+      .limit(PRELOADED_REPLIES, { referencedTable: 'replies' });
     if (error) throw error;
-    const byId = new Map(((data ?? []) as unknown as CommentItem[]).map((row) => [row.id, row]));
+    type ThreadRow = CommentItem & { replies?: CommentItem[] };
+    const byId = new Map(((data ?? []) as unknown as ThreadRow[]).map((row) => [row.id, row]));
     comments = ids.flatMap((id) => {
       const row = byId.get(id);
-      return row ? [withDebateActivity(row)] : [];
+      if (!row) return [];
+      const { replies: firstReplies, ...comment } = row;
+      if (firstReplies?.length) replies[id] = firstReplies.map(withDebateActivity);
+      return [withDebateActivity(comment)];
     });
   }
 
   return {
     comments,
+    replies,
     replyCounts,
     asOf: ranked[0]?.as_of ?? asOf,
     nextOffset: offset + ids.length,
@@ -182,6 +197,40 @@ export const useComments = (postId?: string, viewerId?: string) => {
       setHasMoreTopLevel(page.hasMore);
       setReplyCounts((current) => ({ ...current, ...page.replyCounts }));
       page.comments.forEach((comment) => knownCommentIds.current.add(comment.id));
+
+      const moreReplies: Record<string, boolean> = {};
+      Object.entries(page.replyCounts).forEach(([rootId, count]) => {
+        const preloaded = page.replies[rootId] ?? [];
+        const hasMore = count > preloaded.length;
+        // Later batches continue after the preloaded replies.
+        if (!Object.prototype.hasOwnProperty.call(threadCursors.current, rootId)) {
+          const last = preloaded[preloaded.length - 1];
+          if (last) threadCursors.current[rootId] = { created_at: last.created_at, id: last.id };
+        } else if (!hasMore) {
+          return;
+        }
+        threadHasMoreRef.current[rootId] = hasMore;
+        moreReplies[rootId] = hasMore;
+      });
+      setThreadHasMore((current) => ({ ...current, ...moreReplies }));
+      const preloadedThreads = Object.entries(page.replies);
+      preloadedThreads.forEach(([, replies]) =>
+        replies.forEach((reply) => knownCommentIds.current.add(reply.id))
+      );
+      setThreadReplies((current) => {
+        const next = { ...current };
+        preloadedThreads.forEach(([rootId, replies]) => {
+          const fresh = new Map(replies.map((reply) => [reply.id, reply]));
+          const existing = (current[rootId] ?? []).map((reply) => {
+            const updated = fresh.get(reply.id);
+            fresh.delete(reply.id);
+            return updated ?? reply;
+          });
+          next[rootId] = [...existing, ...fresh.values()];
+        });
+        return next;
+      });
+
       setTopLevelComments((current) => {
         // A comment opened by a link may already be listed; move it to its ranked place.
         const pageIds = new Set(page.comments.map((comment) => comment.id));
@@ -334,7 +383,7 @@ export const useComments = (postId?: string, viewerId?: string) => {
     if (nextCommentId) throw new Error('A cycle was found in the comment reply chain.');
     const orderedPath = path.reverse();
     // Load the thread's earlier replies first so the target keeps its place among them.
-    if (orderedPath.length > 1) await loadMoreThreadReplies(orderedPath[0].id, true);
+    if (orderedPath.length > 1) await loadMoreThreadReplies(orderedPath[0].id);
     orderedPath.forEach((comment) => addComment(comment, false));
     return orderedPath;
   }, [addComment, loadMoreThreadReplies, postId]);

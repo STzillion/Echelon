@@ -20,9 +20,10 @@ test('lists threads in database rank order and pages with the same ranking time'
     eq() { return this; },
     order() { return this; },
     or() { return this; },
-    limit: async () => {
+    limit() { return this; },
+    then(resolve) {
       replyRequests++;
-      return { data: [{ id: 'r1', parent_comment_id: 'c0', created_at: '1' }], error: null };
+      resolve({ data: [{ id: 'r1', parent_comment_id: 'c0', created_at: '1' }], error: null });
     },
   };
   const supabase = {
@@ -30,7 +31,7 @@ test('lists threads in database rank order and pages with the same ranking time'
       calls.push(args);
       return {
         data: pages[calls.length - 1].map((comment_id) => ({
-          comment_id, reply_count: comment_id === 'c0' ? 1 : 0, as_of: 'ranked-at',
+          comment_id, reply_count: comment_id === 'c0' ? 2 : 0, as_of: 'ranked-at',
         })),
         error: null,
       };
@@ -39,7 +40,16 @@ test('lists threads in database rank order and pages with the same ranking time'
       select() {
         return {
           // Rows come back in a different order than they were ranked.
-          in: async (field, ids) => ({ data: [...ids].reverse().map((id) => ({ id })), error: null }),
+          in: (field, ids) => ({
+            order() { return this; },
+            limit: async () => ({
+              data: [...ids].reverse().map((id) => ({
+                id,
+                replies: id === 'c0' ? [{ id: 'r0', parent_comment_id: 'c0', created_at: '0' }] : [],
+              })),
+              error: null,
+            }),
+          }),
           eq: () => replyQuery,
         };
       },
@@ -77,12 +87,17 @@ test('lists threads in database rank order and pages with the same ranking time'
   await render().loadMoreTopLevel();
   assert.deepEqual(ids(), pages[0].slice(0, 12));
 
-  // Opening the page requests no replies, only how many there are.
+  // First replies arrive with the page; the rest are only counted.
+  const replyIds = () => Array.from(render().threadReplies.c0, (reply) => reply.id);
   assert.equal(replyRequests, 0);
+  assert.deepEqual(replyIds(), ['r0']);
   assert.equal(render().unloadedReplies.c0, 1);
-  const first = render().loadMoreThreadReplies('c0', true);
-  assert.equal(render().loadMoreThreadReplies('c0', true), first);
+  await render().loadMoreThreadReplies('c0', true);
+  assert.equal(replyRequests, 0);
+  const first = render().loadMoreThreadReplies('c0');
+  assert.equal(render().loadMoreThreadReplies('c0'), first);
   assert.equal((await first)[0].id, 'r1');
+  assert.deepEqual(replyIds(), ['r0', 'r1']);
   assert.equal(replyRequests, 1);
   assert.equal(render().unloadedReplies.c0, undefined);
 

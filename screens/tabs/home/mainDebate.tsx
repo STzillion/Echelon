@@ -2068,7 +2068,7 @@ export default function MainDebateScreen() {
       }
 
       // Earlier replies load first so the new one is added after them.
-      if (replyingTo) await loadMoreThreadReplies(replyingTo.threadRootId, true);
+      if (replyingTo) await loadMoreThreadReplies(replyingTo.threadRootId);
 
       const { data, error } = await supabase.from('Comment').insert({
         id: Crypto.randomUUID(),
