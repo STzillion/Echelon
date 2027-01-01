@@ -633,8 +633,35 @@ export default function MainDebateScreen() {
         setRootPost(postData as any);
       }
 
-      // 2. Load debate domain state
-      const debateResult = await loadDebate(postData?.id || targetPostId, debateId);
+      const loadRelatedPostData = (rootId: string) => Promise.all([
+        supabase
+          .from('Post')
+          .select('*, user:User!user_id(*)')
+          .eq('parent_id', rootId)
+          .is('repost_user_id', null)
+          .order('created_at', { ascending: true }),
+        Promise.all([
+          supabase
+            .from('Post')
+            .select('repost_user_id')
+            .eq('parent_id', rootId)
+            .not('repost_user_id', 'is', null),
+          supabase
+            .from('Repost')
+            .select('user_id')
+            .eq('post_id', rootId),
+        ]),
+      ]);
+
+      // The post's related data does not depend on loading the debate.
+      const [debateOutcome, relatedOutcome] = await Promise.allSettled([
+        loadDebate(postData?.id || targetPostId, debateId),
+        postData?.id ? loadRelatedPostData(postData.id) : Promise.resolve(null),
+      ]);
+      if (debateOutcome.status === 'rejected') throw debateOutcome.reason;
+      if (relatedOutcome.status === 'rejected') throw relatedOutcome.reason;
+      const debateResult = debateOutcome.value;
+      const preloadedRelatedData = relatedOutcome.value;
       const debateData = debateResult.debate;
       const targetComment = debateResult.targetComment as unknown as CommentItem | null;
       const debateSegments = debateResult.segments;
@@ -654,31 +681,16 @@ export default function MainDebateScreen() {
         }
       }
 
-      // 3. Fetch any additional replies / threaded posts in this debate
+      // Comment-rooted debates may need to resolve the post before loading related data.
       const currentRootId = postData?.id || debateData?.root_post_id;
       let threadPosts: any[] = [];
       if (currentRootId) {
-        const { data: repliesData } = await supabase
-          .from('Post')
-          .select('*, user:User!user_id(*)')
-          .eq('parent_id', currentRootId)
-          .is('repost_user_id', null)
-          .order('created_at', { ascending: true });
+        const [{ data: repliesData }, [{ data: postReposts }, { data: legacyReposts }]] =
+          preloadedRelatedData ?? await loadRelatedPostData(currentRootId);
 
         threadPosts = (repliesData || []).filter((p) => !p.repost_user_id);
         setCommentCount(threadPosts.filter((p) => !p.debate_side).length);
 
-        const [{ data: postReposts }, { data: legacyReposts }] = await Promise.all([
-          supabase
-            .from('Post')
-            .select('repost_user_id')
-            .eq('parent_id', currentRootId)
-            .not('repost_user_id', 'is', null),
-          supabase
-            .from('Repost')
-            .select('user_id')
-            .eq('post_id', currentRootId),
-        ]);
         const repostUserIds = new Set([
           ...(postReposts || []).map((repost) => repost.repost_user_id),
           ...(legacyReposts || []).map((repost) => repost.user_id),
