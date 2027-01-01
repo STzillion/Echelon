@@ -956,25 +956,27 @@ const RemoveRepost = async (orig: Post) => {
                {(ifNotDebate && !isCommentRepost) && (
                   <View>
                     {renderPostText(displayPost.text)}
-                      {displayPost.file && displayPost.file.endsWith('.mp4') ? (
-                                    <FeedVideo
-                                      uri={`${Image_Url}${displayPost.user_id}/${displayPost.file}`}
-                                      isFocused={isFocused}
-                                      isPostVisible={visiblePostIds.has(post.id)}
-                                      subscribe={subscribeVideo}
-                                      measureVideos={measureVideos}
-                                    />
-                                  ) : (
-                                    <Image
-                                      source={{ uri: `${Image_Url}${displayPost.user_id}/${displayPost.file}` }}
-                                      style={{ 
-                                        width: !!displayPost.file ? '100%' : 0, 
-                                        height: !!displayPost.file ? 200 : 0, 
-                                        borderRadius: !!displayPost.file ? 10 : 0, 
-                                        marginTop: !!displayPost.file ? 8 : 0 
-                                      }}
-                                    />
-                                  )}
+                    {displayPost.file ? (
+                      displayPost.file.endsWith('.mp4') ? (
+                        <FeedVideo
+                          uri={`${Image_Url}${displayPost.user_id}/${displayPost.file}`}
+                          isFocused={isFocused}
+                          isPostVisible={visiblePostIds.has(post.id)}
+                          subscribe={subscribeVideo}
+                          measureVideos={measureVideos}
+                        />
+                      ) : (
+                        <Image
+                          source={{ uri: `${Image_Url}${displayPost.user_id}/${displayPost.file}` }}
+                          style={{
+                            width: '100%',
+                            height: 200,
+                            borderRadius: 10,
+                            marginTop: 8,
+                          }}
+                        />
+                      )
+                    ) : null}
                                   
                   </View>
                )}
